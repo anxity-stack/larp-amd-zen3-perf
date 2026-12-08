@@ -2038,6 +2038,10 @@ const HOOKS: &[Hooks] = &[Hooks {
 /// (title+0x1DBBD50) or holding the director's phone flags (+0xBEB to
 /// +0xBEE) leaves the camera at the hips; the class
 /// `camFirstPersonOrFreeCam` (factory title+0x3236360) ships no metadata.
+///
+/// Its field of view is not this hook's (issue #490): `larp_hle::fov`
+/// widens it, and the third-person one, where the viewport is made from
+/// the camera frame.
 #[derive(Debug, Clone, Copy)]
 pub struct FirstPerson {
     /// The camera selector, on the title's camera thread: it picks the

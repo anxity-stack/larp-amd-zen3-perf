@@ -245,7 +245,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex | Target::Fov(_) => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
         // takes: 0 off, 1 on.
         Target::AntiLag2 => match text.trim() {
@@ -321,6 +321,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::DarnerMouse => crate::modules::gameinput::mnk::set_enabled(value == Some(1.0)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
+        Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::Language => {
             const LANG_TAGS: [&str; 7] = ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW"];
             let tag = match value {
@@ -375,7 +376,7 @@ fn ours_status(target: Target) -> String {
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Fov(_) | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -692,6 +693,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DarnerMouse
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::Fov(_)
             | Target::Language => None,
         }
     }
@@ -737,6 +739,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DarnerMouse
             | Target::CrowdDensity
             | Target::TrafficDensity
+            | Target::Fov(_)
             | Target::Language => {}
         }
     }

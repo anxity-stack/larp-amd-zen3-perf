@@ -381,6 +381,61 @@ pub fn is_menu_or_paused() -> bool {
     menu_or_paused_cause().is_some()
 }
 
+/// The title is in play: the build known, no front end, pause or map, and a local player
+/// (`crate::fov`).
+pub fn playing() -> bool {
+    READ_BASE.load(Ordering::Acquire) != 0 && menu_or_paused_cause().is_none()
+}
+
+/// The camera directors of build 1.0.2.1 (upstream larp's `vehicle.rs`, for `crate::fov`).
+const CAM_GAMEPLAY_DIRECTOR: usize = 0x099f_ece8;
+const CAM_CINEMATIC_DIRECTOR: usize = 0x098c_1470;
+const CAM_CINEMATIC_ALT_DIRECTOR: usize = 0x098c_1478;
+const CAM_DOMINANT_DIRECTOR: usize = 0x098c_14e8;
+const CAM_DIR_RENDER_STATE_OFF: u64 = 0x258;
+const CAM_DIR_PAUSED_OFF: u64 = 0x25e;
+
+/// Director `dir` is rendering or blending in (`m_RenderState < 3`, not paused), or is the dominant one.
+fn director_rendering(dir: u64, dominant: u64) -> bool {
+    if !ptr_ok(dir) {
+        return false;
+    }
+    if dir == dominant {
+        return true;
+    }
+    // SAFETY: a pointer-checked camera director from the image's `.data`.
+    unsafe {
+        let render_state = ((dir + CAM_DIR_RENDER_STATE_OFF) as *const u32).read_unaligned();
+        let paused = ((dir + CAM_DIR_PAUSED_OFF) as *const u8).read();
+        paused == 0 && render_state < 3
+    }
+}
+
+/// A cinematic camera, or another camera director than the gameplay one, renders (a cutscene, the
+/// cinematic button): the field of view is then the title's (`crate::fov`).
+pub fn is_cinematic_camera_active() -> bool {
+    static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let base = READ_BASE.load(Ordering::Acquire);
+    let active = if base == 0 || menu_or_paused_cause().is_some() {
+        false
+    } else {
+        // SAFETY: `READ_BASE` is set only for the known build; the director slots lie in its `.data`.
+        unsafe {
+            let dominant = ((base + CAM_DOMINANT_DIRECTOR) as *const u64).read_unaligned();
+            let gameplay = ((base + CAM_GAMEPLAY_DIRECTOR) as *const u64).read_unaligned();
+            let cin_a = ((base + CAM_CINEMATIC_DIRECTOR) as *const u64).read_unaligned();
+            let cin_b = ((base + CAM_CINEMATIC_ALT_DIRECTOR) as *const u64).read_unaligned();
+            director_rendering(cin_a, dominant)
+                || director_rendering(cin_b, dominant)
+                || (ptr_ok(dominant) && ptr_ok(gameplay) && dominant != gameplay)
+        }
+    };
+    if LAST.swap(active, Ordering::Relaxed) != active {
+        tracing::debug!(cinematic = active, "field of view: cinematic camera changed");
+    }
+    active
+}
+
 /// Whether the title is on a pause menu, the map or a front-end screen, with a player in the world (for
 /// `larp_gpu::pager`'s loan past a lowered stream budget).
 fn paused_for_streaming() -> bool {
