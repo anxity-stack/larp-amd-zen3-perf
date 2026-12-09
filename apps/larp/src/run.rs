@@ -174,6 +174,8 @@ pub fn run(
     // Discord Rich Presence, when LARP_DISCORD_APP_ID names an application (off otherwise).
     #[cfg(windows)]
     crate::discord::start();
+    #[cfg(feature = "pgo")]
+    crate::pgo::start();
     // (The settings file was loaded above, before the button prompts, and so before the hooks that read it.)
     if let Some(res) = larp_hle::settings::requested_resolution() {
         crate::hooks::ui_pool_for_resolution(

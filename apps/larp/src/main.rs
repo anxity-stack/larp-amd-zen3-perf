@@ -11,6 +11,8 @@ mod census;
 mod copyback;
 #[cfg(windows)]
 mod discord;
+#[cfg(feature = "pgo")]
+mod pgo;
 mod heap_events;
 mod hooks;
 mod inspect;
