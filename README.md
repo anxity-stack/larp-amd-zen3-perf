@@ -1,6 +1,6 @@
 # larp-amd
 
-> **larp-amd-zen3-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes, tuned and measured on a Ryzen 5 5600 (Zen 3): crowd and traffic density settings, mimalloc, `LARP_SLEEP0`, a Zen 3 build profile, 32 upstream larp performance commits and a live performance monitor. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+> **larp-amd-zen3-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes, tuned and measured on a Ryzen 5 5600 (Zen 3): crowd and traffic density settings, mimalloc, `LARP_SLEEP0`, a Zen 3 build profile, 32 upstream larp performance commits, a profile-guided (PGO) build and a live performance monitor. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
 >
 > **Performance review** (Ryzen 5 5600, RX 9070 XT, 32 GB DDR4; 9 December 2026)
 >
@@ -12,6 +12,7 @@
 >
 > - At normal density this build is about **5–10% faster than larp-amd 4.6.1** at the same draw count (mimalloc and `LARP_SLEEP0=switch` did most of that).
 > - Lower density is the biggest gain: the game's own pedestrian and traffic simulation is the largest CPU cost, so streets get emptier but frames get faster and smoother.
+> - **Profile-guided build (PGO):** larp needs about 8.5% less CPU; heavy scenes (10k+ draws) run 5–12% faster, and Leonida Keys at density 0.6 now holds the game's 30 fps cap most of the time (median 33.5 ms, p75 37.3 ms).
 > - Lowering resolution doesn't help on this PC: the CPU, not the GPU, sets the frame rate.
 > - A few sessions on one PC: indicative, not a benchmark. **The ready-built `larp.exe` in [Releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) runs on AMD Zen 3 or newer only.**
 

@@ -9,7 +9,8 @@ This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd
 - carries 32 performance commits from upstream larp;
 - ports upstream's crowd and traffic density hooks, set at start (**the biggest gain: about +26% fps in a dense area at 0.6**);
 - adds optional Discord Rich Presence;
-- ships a live performance monitor (`tools/zen3-perf/`).
+- ships a live performance monitor (`tools/zen3-perf/`);
+- supports a **profile-guided (PGO) build**, trained on real play (larp needs about 8.5% less CPU; heavy scenes 5–12% faster).
 
 All of it sits on top of the larp-amd 4.6.1 merge commit (`6b5c936`).
 
@@ -196,6 +197,34 @@ By draws per frame (median ms; same area):
 - **Skip-untouched-lists** (upstream `d964563`) was in both sessions. Its own effect wasn't isolated; it ran without problems.
 - **Compared with larp-amd 4.6.1:** larp-amd 4.6.1 wasn't played in Leonida Keys, so there is no direct comparison. Against its draw-binned medians from the earlier sessions (35.5 / 40.8 / 42.6 / 49.8 ms), density 0.6 is 6–19% faster per bin. The normal-density session in this heavier area landed at about those same medians.
 
+### Performance review, 9 December 2026: profile-guided build (PGO)
+
+larp ends with `TerminateProcess`, which skips the profiler's exit-time save, so the training build (feature `pgo`, `apps/larp/src/pgo.rs`) writes its counts every 30 seconds. The profile came from one 15-minute session (Leonida Keys, Vice City, driving and walking), and the optimized `larp.exe` was built from it with the same `zen3` settings. Code and behaviour are unchanged; only how the compiler lays out and inlines larp's code differs.
+
+**CPU trace** (20 seconds each, Leonida Keys, density 0.6). Each trace caught a different scene, so the fair measure is larp's CPU per unit of the game's own CPU:
+
+| Build | Game's own code | larp.exe | larp per unit of game work |
+|---|---|---|---|
+| Density build | 29.3% | 21.7% | 0.741 |
+| Density build + PGO | 33.6% | 22.8% | **0.678 (−8.5%)** |
+
+**Frame times** (median ms per frame by draws per frame; the number of 5-second samples in parentheses):
+
+| Build | 3–7k | 7–8.5k | 8.5–10k | 10k+ | Session median | p75 |
+|---|---|---|---|---|---|---|
+| Density build (70 min) | 34.0 (152) | 38.3 (141) | 39.6 (139) | 43.5 (142) | 39.4 | 43.6 |
+| Density build, second session (with the dropped AVX2 copy below) | 33.3 (22) | 33.6 (27) | 34.7 (23) | 40.2 (31) | 34.7 | 39.6 |
+| **PGO** | **33.3** (39) | **33.4** (17) | **33.5** (27) | **38.2** (48) | **33.5** | **37.3** |
+
+- **33.3 ms is the game's own 30 fps cap.** With PGO, every scene up to 10,000 draws per frame now waits at the cap: the CPU has time left.
+- **Heavy scenes (10k+ draws) are 5–12% faster**, matching the trace. The slowest quarter of frames improved too (p75 37.3 ms).
+- Comparing single functions between the traces doesn't work after PGO: it inlines small helpers into their callers (`stage_lists` "grew" from 1.9% to 4.8% by absorbing them).
+- **Build it yourself** with `tools/zen3-perf/pgo.ps1` (see [Using it](#using-it)); the release has a ready-made PGO `larp.exe`. A profile matches the source it was recorded from, so after larger code changes record a new one.
+
+### Tried and dropped: an AVX2 copy for reads of console memory
+
+`larp_read_in_place` (one `rep movsb`, about 1% of all CPU) copies console memory for the translator. A standalone benchmark on the Ryzen 5 5600 showed an AVX2 copy loop 2–4× faster up to 8 KiB and about 2× from 1 MiB. In game, the AVX2 copy took the same share of larp's time as `rep movsb` (5.0% vs 4.9%): these reads wait on memory the game has just written from other cores, and a benchmark with warm caches doesn't show that. It was reverted. Lesson for this fork: every change is measured in game with a trace, not only in a benchmark.
+
 ## Using it
 
 1. **Install the build tools:** Windows, Rust (the version in `rust-toolchain.toml`), Visual Studio 2022 C++ build tools and the Windows SDK.
@@ -219,6 +248,23 @@ By draws per frame (median ms; same area):
       ```
 
    The launcher window then lists each `extra-env:` setting at start.
+
+### PGO build
+
+`tools/zen3-perf/pgo.ps1` builds a PGO `larp.exe` trained on your own play, in three stages. Run it from the repository; `-Package` is your larp-amd package folder. Builds go to `target\pgo` (several GB; `-Work` moves them), and `-Cpu native` builds for any CPU it runs on.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\zen3-perf\pgo.ps1 -Stage train -Package <package>
+```
+
+Then play 10–15 minutes of varied gameplay (the training build runs slower; the log says `pgo: training build`) and quit as usual. Then:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\zen3-perf\pgo.ps1 -Stage merge -Package <package>
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\zen3-perf\pgo.ps1 -Stage build -Package <package>
+```
+
+`merge` installs Rust's `llvm-tools` component the first time. `-Stage restore` puts back the `larp.exe` that was there before training.
 
 ### Live performance monitor
 
