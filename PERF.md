@@ -6,7 +6,10 @@ This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd
 - replaces the allocator;
 - changes what the title's `Sleep(0)` does;
 - adds a CPU-specific build profile;
-- carries 31 performance commits from upstream larp.
+- carries 32 performance commits from upstream larp;
+- ports upstream's crowd and traffic density hooks, set at start (**the biggest gain: about +26% fps in a dense area at 0.6**);
+- adds optional Discord Rich Presence;
+- ships a live performance monitor (`tools/zen3-perf/`).
 
 All of it sits on top of the larp-amd 4.6.1 merge commit (`6b5c936`).
 
@@ -47,9 +50,18 @@ On a CPU-bound PC (Ryzen 5 5600 with 6 cores and 12 threads, RX 9070 XT), the ga
   - Build it with `RUSTFLAGS=-C target-cpu=znver3`, or name your own CPU.
   - The executable then runs only on that CPU family or newer.
 
+- **Crowd and traffic density** (`crates/larp-hle/src/population.rs`, `apps/larp/src/hooks.rs`): a port of upstream's unmerged live sliders by Zeref (see the next section). The game's five density getters (pedestrians, pedestrian cap, scenario pedestrians, road traffic, parked cars) are detoured and their result scaled.
+  - larp-amd's F10 menu is built differently, so instead of sliders the values are read at start: **`LARP_CROWD_DENSITY`** and **`LARP_TRAFFIC_DENSITY`**, from `0` to `1.5` (unset = `1`, the game's own).
+  - The pedestrian cap never goes above the game's own, so pools can't overflow.
+  - Each hook checks the game's bytes before patching. If any hook of a group fails, that group stays at the game's own density, and the log says so.
+  - The log confirms the values at start: `population: crowd density x0.60 …`.
+- **Discord Rich Presence** (`apps/larp/src/discord.rs`), off unless `LARP_DISCORD_APP_ID` is set to your own Discord application's ID. It shows the fps every 15 seconds over Discord's local pipe; `LARP_DISCORD_DETAILS`, `LARP_DISCORD_STATE` (`{fps}` is replaced) and `LARP_DISCORD_IMAGE` change the text and image. If Discord isn't running it retries quietly every 30 seconds.
+
 None of this touches the shader translator, so an existing shader cache stays valid.
 
-### From upstream larp (31 commits, cherry-picked with their authors)
+### From upstream larp (32 commits cherry-picked with their authors, plus one port)
+
+The crowd/traffic density hooks come from Zeref's unmerged branch `feat-crowd-traffic-draw-sliders`: [a55161f6](https://github.com/larpcity/larp/commit/a55161f6895c560280819fc912d181fe9f3c38eb) (the hooks) and the partial-hook-readiness fix in [c5cf4a38](https://github.com/larpcity/larp/commit/c5cf4a389aa8f80453231d062ba53ac0d3d230cc). The hook code is theirs; only the start-up switches are ours.
 
 Only commits that apply cleanly to larp-amd 4.6.1 and don't touch the shader translator were taken. Each keeps its original author and a `cherry picked from commit` line.
 
@@ -87,6 +99,7 @@ Only commits that apply cleanly to larp-amd 4.6.1 and don't touch the shader tra
 | perf(gpu): deduplicate redundant fixed-function state calls and avoid depth-bounds QI (#1557) | Logan | [54bf91a7](https://github.com/larpcity/larp/commit/54bf91a70f6b550ae905125411ee8e2e38b347ef) |
 | perf(gpu): deduplicate copyback sources without scratch Vec (#2226) | vanya890 | [3e6c00c0](https://github.com/larpcity/larp/commit/3e6c00c0ac806d8a910014dff6cb6ad297faf969) |
 | perf(gpu): reuse buffer object range scratch (#2338) | vanya890 | [fdb35be7](https://github.com/larpcity/larp/commit/fdb35be7c1f42c9f47eaa3ba692e26111404b129) |
+| perf(gpu): skip submitting untouched empty command lists to ExecuteCommandLists (#1230), ported by hand; `LARP_OPT_SKIP_UNTOUCHED_LISTS=0` turns it off | Logan | [d9645637](https://github.com/larpcity/larp/commit/d964563723d1cf918d080f8afd31179817e9037c) |
 
 ## Tuned for the Ryzen 5 5600 (Zen 3)
 
@@ -108,6 +121,8 @@ Everything here was measured on one system:
 | `zen3` build (`target-cpu=znver3`, fat LTO) | Lets the compiler use every instruction Zen 3 has (AVX2, BMI2, VAES and others) and inline across larp's crates. No measurable gain in these sessions, but no loss either. | **Runs only on AMD Zen 3 or newer** (Ryzen 5000, 7000, 9000 desktop). On older Ryzen or on Intel it can crash at start with an illegal instruction: use `cargo build --release -p larp`, or `target-cpu=native` built on that PC. |
 | Upstream commits | Less lock contention and fewer allocations per frame. | Same on any CPU. |
 
+| Crowd/traffic density | The game's own simulation (AI, physics, animation of pedestrians and cars) is the largest CPU cost, and the 5600 has fewer cores than the console. Fewer of them is the most direct way to cut it. | Helps any CPU-bound system. On a fast CPU, leave it at 1. |
+
 ### What doesn't help on a Ryzen 5 5600
 
 - **`cpu_cores = fast`, `free` or `title`** (in `options.ini`) all behave the same:
@@ -119,6 +134,8 @@ Everything here was measured on one system:
 
 - **Settings:**
   - `LARP_SLEEP0=switch`;
+  - `LARP_CROWD_DENSITY=0.6` and `LARP_TRAFFIC_DENSITY=0.6` if you can live with emptier streets (0.75 is a middle ground);
+  - lower resolution does **not** help: the GPU isn't the limit. Use the sharper upscaler setting for free;
   - `cpu_cores` left at its default;
   - `compile_threads` left at its default.
 - **Background apps:** close what competes for the 6 cores while playing. These measurably took CPU in the test sessions:
@@ -152,6 +169,33 @@ Median ms per frame:
 - **The upstream commits and the `zen3` build add nothing measurable** on top of mimalloc + `LARP_SLEEP0=switch` in these sessions. They're kept because they ran without problems.
 - **Limits:** these are a few sessions each on one PC, measured on an RX 9070 XT only. Treat the numbers as indicative, not as a benchmark.
 
+### Performance review, 9 December 2026: crowd and traffic density
+
+The latest build (all of the above plus skip-untouched-lists and the density hooks) was played in **Leonida Keys**, one of the densest areas on the map, first at normal density and then at `0.6` for both. Measured live with `tools/zen3-perf/live-perf.ps1`; about 12 minutes of gameplay each (166 and 139 five-second samples).
+
+| Leonida Keys | Normal density | Density 0.6 | Change |
+|---|---|---|---|
+| fps | 21.9 | **27.6** | **+26%** |
+| Median frame time | 45.6 ms | **36.2 ms** | −21% |
+| Slowest quarter (p75) | 54.6 ms | **39.5 ms** | −28% |
+| Draws per frame | ~10,000 | ~8,900 | −11% |
+
+By draws per frame (median ms; same area):
+
+| Draws per frame | Normal density | Density 0.6 |
+|---|---|---|
+| under 7,000 | 36.3 | 33.3 |
+| 7,000–8,500 | 45.1 | 34.1 |
+| 8,500–10,000 | 43.2 | 37.0 |
+| 10,000 and up | 48.9 | 40.5 |
+
+- **The gain is mostly the game's own work, not drawing:** frames are 8–24% faster even at the same draw count, so it's the simulated pedestrians and cars that cost the most.
+- **Smoother as well as faster:** the slow frames improved more than the median (p75 −28%).
+- **No errors and no lost GPU device** in either session.
+- **Trade-off:** visibly emptier streets. Pick the value by eye; the gain shrinks roughly in proportion above 0.6.
+- **Skip-untouched-lists** (upstream `d964563`) was in both sessions. Its own effect wasn't isolated; it ran without problems.
+- **Compared with larp-amd 4.6.1:** larp-amd 4.6.1 wasn't played in Leonida Keys, so there is no direct comparison. Against its draw-binned medians from the earlier sessions (35.5 / 40.8 / 42.6 / 49.8 ms), density 0.6 is 6–19% faster per bin. The normal-density session in this heavier area landed at about those same medians.
+
 ## Using it
 
 1. **Install the build tools:** Windows, Rust (the version in `rust-toolchain.toml`), Visual Studio 2022 C++ build tools and the Windows SDK.
@@ -162,12 +206,33 @@ Median ms per frame:
    ```
 
    That build is for AMD Zen 3 or newer only (see [Tuned for the Ryzen 5 5600](#tuned-for-the-ryzen-5-5600-zen-3)). For any other x86-64 CPU, use `cargo build --release -p larp` instead.
+   Or skip steps 1–2: the [releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) have a ready-built `larp.exe` (Zen 3 or newer only).
 3. **Install it:** copy `larp.exe` into the `bin\` folder of a larp-amd 4.6.1 package, keeping a copy of the original. Copy `larp.pdb` too if you want symbols in CPU traces.
-4. **Turn on `LARP_SLEEP0`:** the larp-amd package's `launch.ps1` clears `LARP_*` variables before starting, so set `LARP_SLEEP0=switch` in that script or in your own launcher.
+4. **Set the switches:** the larp-amd package's `launch.ps1` clears `LARP_*` variables before starting, so they must be set inside it. The easy way is the settings file in `tools/zen3-perf/`:
+   1. Copy the `tools/zen3-perf` folder into the package as `tools-zen3` (next to `bin`).
+   2. Rename `extra-env.example.txt` to `extra-env.txt` and edit it: one `LARP_NAME=value` per line, `#` comments.
+   3. In `bin\launch.ps1`, find the line that sets `LARP_SHADER_REPLACE` (or any line before `$logs = …`) and add after it:
+
+      ```powershell
+      $extraEnv = Join-Path $here 'tools-zen3\extra-env.txt'
+      if (Test-Path $extraEnv) { Get-Content $extraEnv | Where-Object { $_ -match '^\s*(LARP_\w+)\s*=\s*(.*?)\s*$' } | ForEach-Object { Set-Item "env:$($Matches[1])" $Matches[2]; Write-Host "extra-env: $($Matches[1])=$($Matches[2])" } }
+      ```
+
+   The launcher window then lists each `extra-env:` setting at start.
+
+### Live performance monitor
+
+`tools-zen3\live-perf.ps1` reads larp's log while the game runs, so you don't have to quit to see the numbers. Run it in a second PowerShell window:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File <package>\tools-zen3\live-perf.ps1
+```
+
+It refreshes every 5 seconds and shows the fps and median frame time over the last minute and the whole session, frame times grouped by draws per frame next to reference values from these tests ("run D" is this fork before the density hooks), the active switches, and error counts. `-Once` prints one snapshot; `-Save` copies the log so far into `logs-saved\`.
 
 ## Credits
 
-- **[larp](https://github.com/larpcity/larp):** larpcity and all contributors, including the authors of the upstream commits above.
+- **[larp](https://github.com/larpcity/larp):** larpcity and all contributors, including the authors of the upstream commits above, and **Zeref** (ZerefDragnee1l) for the crowd and traffic density hooks.
 - **[larp-amd](https://github.com/iceboerg00/larp-amd):** iceboerg00 and [contributors](https://github.com/iceboerg00/larp-amd/graphs/contributors).
 - **[gamingwithhomie/larp](https://github.com/gamingwithhomie/larp), [VIctory](https://github.com/Marvisak/VIctory)** (Marvisak and contributors), **[Darner](https://github.com/tyr0nsur/Darner)** and **MrEikka/jaxe:** as credited in the original [README](README.md).
 - **[mimalloc](https://github.com/microsoft/mimalloc)** (Microsoft, MIT), through the [mimalloc crate](https://crates.io/crates/mimalloc).

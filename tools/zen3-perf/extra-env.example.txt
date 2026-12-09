@@ -1,0 +1,24 @@
+# larp-amd-zen3-perf settings: rename to extra-env.txt. One LARP_NAME=value per line; # starts a comment.
+# Read by the two lines added to bin\launch.ps1 (see PERF.md, "Using it").
+
+# Sleep(0) gives the core to any ready thread (host = Windows' default)
+LARP_SLEEP0=switch
+
+# Crowd and traffic density, 0 to 1.5 (1 = the game's own). Biggest CPU gain; streets get emptier.
+LARP_CROWD_DENSITY=0.6
+LARP_TRAFFIC_DENSITY=0.6
+
+# Windows heap instead of mimalloc
+# LARP_ALLOC=system
+
+# Turn off skipping untouched empty command lists
+# LARP_OPT_SKIP_UNTOUCHED_LISTS=0
+
+# Frame wait report in the log
+# LARP_CARD_TIMES=1
+
+# Discord Rich Presence: your own Discord application's ID (discord.com/developers)
+# LARP_DISCORD_APP_ID=
+# LARP_DISCORD_DETAILS=larp-amd-zen3-perf
+# LARP_DISCORD_STATE={fps} fps
+# LARP_DISCORD_IMAGE=
