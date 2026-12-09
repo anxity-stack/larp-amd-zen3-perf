@@ -5448,6 +5448,15 @@ impl State {
                 built.found.resize(built.words.len().div_ceil(64), 0);
             }
             for i in 0..built.entries.len() {
+                // The stage table's entry of the record a few entries on,
+                // loading while this one is walked (`stage::prefetch`).
+                const AHEAD: usize = 4;
+                if let Some(&ahead) = built.entries.get(i + AHEAD) {
+                    let k = ahead & tablefill::INDEX;
+                    if title(k).is_some() {
+                        crate::descriptor::stage::prefetch(handle(k));
+                    }
+                }
                 let e = built.entries[i];
                 let k = e & tablefill::INDEX;
                 let slot = k as TableSlot;

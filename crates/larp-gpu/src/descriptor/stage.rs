@@ -1139,6 +1139,33 @@ pub(crate) fn quick(r: &Record) -> Option<Quick> {
     }
 }
 
+/// Starts loading the table entry [`quick`] will read for the record at
+/// `handle` (a slot of a view heap), so a walk of a table's entries that
+/// asks a few entries ahead finds it in the cache: the entry is found
+/// through the record, a load the processor cannot run ahead on its own.
+/// Reads the record (as the walk will) and nothing else; changes nothing.
+/// Off with `LARP_OPT_PREFETCH_TABLES=0`.
+#[inline]
+pub(crate) fn prefetch(handle: u64) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LARP_OPT_PREFETCH_TABLES").map_or(true, |v| v != "0")) {
+        return;
+    }
+    let Some(r) = super::staged_record(handle) else {
+        return;
+    };
+    if r.generation >> KIND_SHIFT == 0
+        && let Some(entry) = entry_made(r.i)
+    {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: a prefetch is a hint: it reads nothing the program sees,
+        // and the address is of a live entry.
+        unsafe {
+            std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(entry.key.as_ptr().cast_const().cast::<i8>());
+        }
+    }
+}
+
 /// A slot carried in a record ([`carry`]).
 struct Carried {
     index: u32,
