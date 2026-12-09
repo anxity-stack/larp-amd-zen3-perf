@@ -21,7 +21,9 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 tracing.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Environment", "Win32_System_LibraryLoader"] }
+# The process allocator of the release build (`src/alloc.rs`; `LARP_ALLOC=system` for the system heap).
+mimalloc = { version = "0.1", default-features = false }
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,

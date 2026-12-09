@@ -80,3 +80,14 @@ inherits = "release"
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"
+
+# A build for one PC (added locally): release with whole-program LTO and one
+# code-generation unit, so the inlining across crates is complete. Build with
+# the host's CPU named for its instructions:
+#   $env:RUSTFLAGS = '-C target-cpu=znver3'; cargo build --profile zen3 -p larp
+# Output in target\zen3\. The executable then runs only on that CPU kind
+# (Zen 3 or newer). The shader cache does not key on it.
+[profile.zen3]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

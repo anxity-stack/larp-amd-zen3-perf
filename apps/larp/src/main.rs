@@ -5,6 +5,8 @@
 
 mod advisor;
 mod agility;
+#[cfg(all(windows, not(feature = "diagnostics")))]
+mod alloc;
 mod census;
 mod copyback;
 mod heap_events;
@@ -26,6 +28,12 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
+
+/// The layer's allocator: mimalloc, or the system heap with `LARP_ALLOC=system` (`alloc.rs`).
+/// The diagnostics build keeps its counting allocator (`larp-gpu` `copystat.rs`).
+#[cfg(all(windows, not(feature = "diagnostics")))]
+#[global_allocator]
+static ALLOC: alloc::Chosen = alloc::Chosen;
 
 #[derive(Parser)]
 #[command(
@@ -168,6 +176,8 @@ enum Console {
 
 fn main() -> Result<()> {
     larp_core::logging::init();
+    #[cfg(all(windows, not(feature = "diagnostics")))]
+    tracing::info!("allocator: {}", alloc::name());
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
     let cli = Cli::parse();
