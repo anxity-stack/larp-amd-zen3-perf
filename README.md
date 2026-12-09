@@ -1,6 +1,19 @@
 # larp-amd
 
-> **larp-amd-zen3-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes, tuned and measured on a Ryzen 5 5600 (Zen 3): mimalloc, `LARP_SLEEP0`, a Zen 3 build profile and 31 upstream larp performance commits. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+> **larp-amd-zen3-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes, tuned and measured on a Ryzen 5 5600 (Zen 3): crowd and traffic density settings, mimalloc, `LARP_SLEEP0`, a Zen 3 build profile, 32 upstream larp performance commits and a live performance monitor. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+>
+> **Performance review** (Ryzen 5 5600, RX 9070 XT, 32 GB DDR4; 9 December 2026)
+>
+> | Leonida Keys, ~12 min each | Normal density | `LARP_CROWD_DENSITY` / `LARP_TRAFFIC_DENSITY` = 0.6 |
+> |---|---|---|
+> | fps | 21.9 | **27.6 (+26%)** |
+> | Median frame time | 45.6 ms | **36.2 ms** |
+> | Slowest quarter (p75) | 54.6 ms | **39.5 ms** |
+>
+> - At normal density this build is about **5–10% faster than larp-amd 4.6.1** at the same draw count (mimalloc and `LARP_SLEEP0=switch` did most of that).
+> - Lower density is the biggest gain: the game's own pedestrian and traffic simulation is the largest CPU cost, so streets get emptier but frames get faster and smoother.
+> - Lowering resolution doesn't help on this PC: the CPU, not the GPU, sets the frame rate.
+> - A few sessions on one PC: indicative, not a benchmark. **The ready-built `larp.exe` in [Releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) runs on AMD Zen 3 or newer only.**
 
 larp is a compatibility layer that runs Xbox Series titles natively on Windows, from files you supply. **larp-amd** is a fork of it that runs well on **AMD Radeon** cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel too.
 
