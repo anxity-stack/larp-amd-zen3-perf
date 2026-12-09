@@ -88,6 +88,49 @@ Only commits that apply cleanly to larp-amd 4.6.1 and don't touch the shader tra
 | perf(gpu): deduplicate copyback sources without scratch Vec (#2226) | vanya890 | [3e6c00c0](https://github.com/larpcity/larp/commit/3e6c00c0ac806d8a910014dff6cb6ad297faf969) |
 | perf(gpu): reuse buffer object range scratch (#2338) | vanya890 | [fdb35be7](https://github.com/larpcity/larp/commit/fdb35be7c1f42c9f47eaa3ba692e26111404b129) |
 
+## Tuned for the Ryzen 5 5600 (Zen 3)
+
+Everything here was measured on one system:
+
+| Part | Model |
+|---|---|
+| CPU | AMD Ryzen 5 5600: Zen 3, 6 cores / 12 threads, one CCX sharing 32 MB of L3 |
+| GPU | AMD Radeon RX 9070 XT, 16 GB |
+| Memory | 32 GB DDR4 at 3466 MT/s (4 × 8 GB) |
+| OS | Windows 11, High performance power plan |
+
+### Why each change fits this CPU
+
+| Change | Why it matters on a Ryzen 5 5600 | On other CPUs |
+|---|---|---|
+| `LARP_SLEEP0=switch` | The game was written for 7 dedicated console cores; the 5600 has 6. Its high-priority fence poller (`Sleep(0)`) competes with the game's own worker threads for those 6 cores, so giving the core to any ready thread keeps the frame moving. | Matters most on 4–8 core CPUs. Little to gain on 12+ cores, where the threads rarely compete. |
+| mimalloc | The 5600 was CPU-bound, with about 2.9% of all CPU time in the Windows heap. | Helps any CPU-bound system; neutral where the GPU is the limit. |
+| `zen3` build (`target-cpu=znver3`, fat LTO) | Lets the compiler use every instruction Zen 3 has (AVX2, BMI2, VAES and others) and inline across larp's crates. No measurable gain in these sessions, but no loss either. | **Runs only on AMD Zen 3 or newer** (Ryzen 5000, 7000, 9000 desktop). On older Ryzen or on Intel it can crash at start with an illegal instruction: use `cargo build --release -p larp`, or `target-cpu=native` built on that PC. |
+| Upstream commits | Less lock contention and fewer allocations per frame. | Same on any CPU. |
+
+### What doesn't help on a Ryzen 5 5600
+
+- **`cpu_cores = fast`, `free` or `title`** (in `options.ini`) all behave the same:
+  - the 5600's six cores share one CCX and one L3, so larp's log says the cores "are all alike" and binds nothing;
+  - `title` needs 14 host cores, so it falls back to no placement.
+- **Placement code changes** wouldn't help either, for the same reason. Ryzens with two CCDs (such as the 5900X, 5950X or 7950X3D) are different, because there `fast` picks the better cores.
+
+### Recommended setup on a Ryzen 5 5600
+
+- **Settings:**
+  - `LARP_SLEEP0=switch`;
+  - `cpu_cores` left at its default;
+  - `compile_threads` left at its default.
+- **Background apps:** close what competes for the 6 cores while playing. These measurably took CPU in the test sessions:
+  - AMD Software's Instant Replay and metrics overlay (about a third of a core);
+  - MSI Afterburner / RivaTuner;
+  - duplicate DS4Windows instances. larp reads PlayStation pads itself.
+- **BIOS, optional and at your own risk:**
+  - Infinity Fabric (FCLK) at half the memory rate, 1:1 (1733 MHz for 3466 MT/s);
+  - PBO with Curve Optimizer for higher all-core clocks.
+
+  Neither was tested in these results.
+
 ## Results
 
 **How these were measured:**
@@ -118,7 +161,7 @@ Median ms per frame:
    $env:RUSTFLAGS = '-C target-cpu=znver3'; cargo build --profile zen3 -p larp
    ```
 
-   For any x86-64 CPU, use `cargo build --release -p larp` instead.
+   That build is for AMD Zen 3 or newer only (see [Tuned for the Ryzen 5 5600](#tuned-for-the-ryzen-5-5600-zen-3)). For any other x86-64 CPU, use `cargo build --release -p larp` instead.
 3. **Install it:** copy `larp.exe` into the `bin\` folder of a larp-amd 4.6.1 package, keeping a copy of the original. Copy `larp.pdb` too if you want symbols in CPU traces.
 4. **Turn on `LARP_SLEEP0`:** the larp-amd package's `launch.ps1` clears `LARP_*` variables before starting, so set `LARP_SLEEP0=switch` in that script or in your own launcher.
 
