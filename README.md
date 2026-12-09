@@ -1,5 +1,7 @@
 # larp-amd
 
+> **larp-amd-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes: mimalloc, `LARP_SLEEP0`, a Zen 3 build profile and 31 upstream larp performance commits. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+
 larp is a compatibility layer that runs Xbox Series titles natively on Windows, from files you supply. **larp-amd** is a fork of it that runs well on **AMD Radeon** cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel too.
 
 **This repository contains no game files, code or assets.** You supply your own. larp-amd is not affiliated with or endorsed by any game developer or publisher.
