@@ -1,4 +1,4 @@
-# larp-amd-perf: CPU performance changes
+# larp-amd-zen3-perf: CPU performance changes
 
 This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd) 4.6.1** (iceboerg00 and contributors), which is built on **[larp](https://github.com/larpcity/larp)** (larpcity and contributors), **[gamingwithhomie/larp](https://github.com/gamingwithhomie/larp)** and **[VIctory](https://github.com/Marvisak/VIctory)**. Everything here is their work except the changes listed below. Like the original, it is distributed under **GPL-3.0-or-later** ([LICENSE](LICENSE)).
 
