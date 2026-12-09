@@ -15,6 +15,21 @@ static HOST_FPS_CENTI: AtomicU32 = AtomicU32::new(0);
 pub fn host_fps() -> f32 {
     HOST_FPS_CENTI.load(Ordering::Relaxed) as f32 / 100.0
 }
+
+/// The fewest draws a frame of any report since [`least_draws`] last asked
+/// (`u32::MAX`: no report since).
+static LEAST_DRAWS: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The fewest draws a frame in any report (about a second each) since the
+/// last call, and starts again: `None` if there was no report since. The
+/// training build's profile keeps only stretches of play by it (`larp`'s
+/// `pgo.rs`): loading and menus draw a few hundred at most.
+pub fn least_draws() -> Option<u32> {
+    match LEAST_DRAWS.swap(u32::MAX, Ordering::Relaxed) {
+        u32::MAX => None,
+        n => Some(n),
+    }
+}
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -13183,6 +13198,7 @@ impl Meter {
         HOST_FPS_CENTI.store((fps * 100.0).clamp(0.0, u32::MAX as f64) as u32, Ordering::Relaxed);
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
+        LEAST_DRAWS.fetch_min(draws.clamp(0.0, f64::from(u32::MAX - 1)) as u32, Ordering::Relaxed);
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
