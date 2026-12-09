@@ -434,6 +434,9 @@ pub extern "system" fn XDspSubmitCommand(
     if stream.is_null() || command.is_null() {
         return E_INVALIDARG;
     }
+    // The reverb below with denormals flushed, the title's float mode back
+    // at return (`super::ftz`).
+    let _ftz = super::ftz::Audio::enter();
     // SAFETY: a stream from `XDspActivate`, the title's command.
     let (stream, command) = unsafe { (&mut *stream, &*command) };
     if !command.output.is_null() {

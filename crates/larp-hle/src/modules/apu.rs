@@ -258,6 +258,9 @@ pub extern "system" fn XApuEnqueueCommand(
     if handle.is_null() || command.is_null() {
         return E_INVALIDARG;
     }
+    // The decode below with denormals flushed, the title's float mode back
+    // at return (`super::ftz`).
+    let _ftz = super::ftz::Audio::enter();
     // SAFETY: a connection from `XApuConnect`; every command starts with an id.
     let (connection, id) = unsafe { (&*handle, command.read_unaligned()) };
     let mut state = lock(connection);

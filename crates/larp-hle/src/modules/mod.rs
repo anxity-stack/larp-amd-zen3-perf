@@ -14,6 +14,7 @@ pub mod d3d12x;
 pub mod display;
 pub mod dsp;
 pub mod dstorage;
+pub(crate) mod ftz;
 pub mod files;
 pub mod gameinput;
 pub mod kernel;
