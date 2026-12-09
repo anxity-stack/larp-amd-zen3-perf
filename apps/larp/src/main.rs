@@ -11,6 +11,7 @@ mod census;
 mod copyback;
 #[cfg(windows)]
 mod discord;
+mod extra_env;
 #[cfg(feature = "pgo")]
 mod pgo;
 mod heap_events;
@@ -179,7 +180,9 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    let extra = extra_env::apply();
     larp_core::logging::init();
+    extra_env::log(extra);
     #[cfg(all(windows, not(feature = "diagnostics")))]
     tracing::info!("allocator: {}", alloc::name());
     larp_tracy::thread_name("larp-main");

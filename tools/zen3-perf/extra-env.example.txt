@@ -1,5 +1,5 @@
 # larp-amd-zen3-perf settings: rename to extra-env.txt. One LARP_NAME=value per line; # starts a comment.
-# Read by the two lines added to bin\launch.ps1 (see PERF.md, "Using it").
+# Read by larp.exe itself at start from <package>\tools-zen3\extra-env.txt: no change to launch.ps1 needed.
 
 # Sleep(0) gives the core to any ready thread (host = Windows' default)
 LARP_SLEEP0=switch
@@ -8,8 +8,8 @@ LARP_SLEEP0=switch
 LARP_CROWD_DENSITY=0.6
 LARP_TRAFFIC_DENSITY=0.6
 
-# Windows heap instead of mimalloc
-# LARP_ALLOC=system
+# Windows heap instead of mimalloc: LARP_ALLOC=system works only from the environment, not this file
+# (the allocator is chosen before larp reads it)
 
 # Turn off skipping untouched empty command lists
 # LARP_OPT_SKIP_UNTOUCHED_LISTS=0

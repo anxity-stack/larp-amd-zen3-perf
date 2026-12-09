@@ -261,17 +261,11 @@ The first profile counted everything from launch: start-up, loading, the world s
    That build is for AMD Zen 3 or newer only (see [Tuned for the Ryzen 5 5600](#tuned-for-the-ryzen-5-5600-zen-3)). For any other x86-64 CPU, use `cargo build --release -p larp` instead.
    Or skip steps 1–2: the [releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) have a ready-built `larp.exe` (Zen 3 or newer only).
 3. **Install it:** copy `larp.exe` into the `bin\` folder of a larp-amd 4.6.1 package, keeping a copy of the original. Copy `larp.pdb` too if you want symbols in CPU traces.
-4. **Set the switches:** the larp-amd package's `launch.ps1` clears `LARP_*` variables before starting, so they must be set inside it. The easy way is the settings file in `tools/zen3-perf/`:
+4. **Set the switches:** larp-amd's `launch.ps1` clears `LARP_*` variables before starting, so larp reads its own settings file instead (`apps/larp/src/extra_env.rs`):
    1. Copy the `tools/zen3-perf` folder into the package as `tools-zen3` (next to `bin`).
    2. Rename `extra-env.example.txt` to `extra-env.txt` and edit it: one `LARP_NAME=value` per line, `#` comments.
-   3. In `bin\launch.ps1`, find the line that sets `LARP_SHADER_REPLACE` (or any line before `$logs = …`) and add after it:
 
-      ```powershell
-      $extraEnv = Join-Path $here 'tools-zen3\extra-env.txt'
-      if (Test-Path $extraEnv) { Get-Content $extraEnv | Where-Object { $_ -match '^\s*(LARP_\w+)\s*=\s*(.*?)\s*$' } | ForEach-Object { Set-Item "env:$($Matches[1])" $Matches[2]; Write-Host "extra-env: $($Matches[1])=$($Matches[2])" } }
-      ```
-
-   The launcher window then lists each `extra-env:` setting at start.
+   No change to `launch.ps1` is needed, so larp-amd updates don't undo it. The file's values are set last, over the launcher's, and `play.log` lists each as `extra-env: NAME=value` at start. `LARP_ALLOC` is the exception: the allocator is chosen before larp can read the file. (Releases up to `.3` needed two lines added to `launch.ps1`; those can stay or go.)
 
 ### PGO build
 
