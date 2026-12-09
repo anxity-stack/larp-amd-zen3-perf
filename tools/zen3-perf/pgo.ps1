@@ -52,8 +52,9 @@ try {
             if ($LASTEXITCODE) { throw 'Training build failed.' }
             Install-Exe "$work\target-train\$target\zen3\larp.exe"
             Write-Host ''
-            Write-Host 'Now play 10-15 minutes as usual (it runs slower: that is expected), covering city, countryside,'
-            Write-Host 'driving and walking. The log should say "pgo: training build". Then quit and run: pgo.ps1 -Stage merge -Package <same folder>'
+            Write-Host 'Now play 15-20 minutes as usual (it runs slower: that is expected), covering city, countryside,'
+            Write-Host 'driving and walking. Only play is kept: the log says "pgo: 30 s of play kept" for each stretch'
+            Write-Host '(aim for 20 or more). Then quit and run: pgo.ps1 -Stage merge -Package <same folder>'
         }
         'merge' {
             $files = Get-ChildItem $raw -Filter *.profraw -ErrorAction SilentlyContinue
@@ -62,6 +63,7 @@ try {
             $sysroot = (rustc --print sysroot).Trim()
             $profdata = Get-ChildItem $sysroot -Recurse -Filter llvm-profdata.exe | Select-Object -First 1 -ExpandProperty FullName
             if (-not $profdata) { throw 'llvm-profdata not found after installing llvm-tools.' }
+            if (Test-Path $profile) { Copy-Item $profile "$profile.prev" -Force; Write-Host "Kept the previous profile as $profile.prev" }
             & $profdata merge -o $profile $files.FullName
             if ($LASTEXITCODE) { throw 'Merging failed.' }
             Write-Host ("Profile: {0} ({1:N1} MB from {2} file(s)). Next: pgo.ps1 -Stage build -Package <same folder>" -f $profile, ((Get-Item $profile).Length / 1MB), $files.Count)

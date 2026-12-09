@@ -14,6 +14,10 @@ LARP_TRAFFIC_DENSITY=0.6
 # Turn off skipping untouched empty command lists
 # LARP_OPT_SKIP_UNTOUCHED_LISTS=0
 
+# Turn off the staging prefetch / the audio flush-to-zero
+# LARP_OPT_PREFETCH_TABLES=0
+# LARP_OPT_AUDIO_FTZ=0
+
 # Frame wait report in the log
 # LARP_CARD_TIMES=1
 

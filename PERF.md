@@ -10,7 +10,8 @@ This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd
 - ports upstream's crowd and traffic density hooks, set at start (**the biggest gain: about +26% fps in a dense area at 0.6**);
 - adds optional Discord Rich Presence;
 - ships a live performance monitor (`tools/zen3-perf/`);
-- supports a **profile-guided (PGO) build**, trained on real play (larp needs about 8.5% less CPU; heavy scenes 5–12% faster).
+- supports a **profile-guided (PGO) build**, trained on real play (larp needs about 8.5% less CPU; heavy scenes 5–12% faster);
+- trains that profile **on play only** (no loading or menus), which brought heavy scenes to 34.5–35.9 ms per frame, close to the 30 fps cap.
 
 All of it sits on top of the larp-amd 4.6.1 merge commit (`6b5c936`).
 
@@ -56,6 +57,10 @@ On a CPU-bound PC (Ryzen 5 5600 with 6 cores and 12 threads, RX 9070 XT), the ga
   - The pedestrian cap never goes above the game's own, so pools can't overflow.
   - Each hook checks the game's bytes before patching. If any hook of a group fails, that group stays at the game's own density, and the log says so.
   - The log confirms the values at start: `population: crowd density x0.60 …`.
+- **Gameplay-only PGO training** (`apps/larp/src/pgo.rs`, `crates/larp-gpu/src/host.rs`): the training build writes a 30-second stretch only if every frame report in it drew at least `LARP_PGO_MIN_DRAWS` a frame (3000 by default). Start-up, loading screens and menus are reset away, so the profile, and the optimized build's code layout, are play only. The log says `pgo: 30 s of play kept` or `… not kept` for each stretch.
+- **A prefetch in descriptor staging** (`crates/larp-gpu/src/descriptor/stage.rs`, `draw.rs`): while building a list's views, it prefetches the staged-view table entry four entries ahead, to shorten the chain of cache misses there. `LARP_OPT_PREFETCH_TABLES=0` turns it off.
+- **Flush-to-zero in larp's audio maths** (`crates/larp-hle/src/modules/ftz.rs`): the Opus decoder (`XApuEnqueueCommand`) and the reverb (`XDspSubmitCommand`) run with denormals flushed to zero, and the calling thread's float mode is restored on return, so the game's own maths are untouched. `LARP_OPT_AUDIO_FTZ=0` turns it off.
+  - The prefetch and flush-to-zero showed **no measurable effect** in an on/off pair of sessions (see the review below). They are kept on because they are cheap and isolated, and can be switched off.
 - **Discord Rich Presence** (`apps/larp/src/discord.rs`), off unless `LARP_DISCORD_APP_ID` is set to your own Discord application's ID. It shows the fps every 15 seconds over Discord's local pipe; `LARP_DISCORD_DETAILS`, `LARP_DISCORD_STATE` (`{fps}` is replaced) and `LARP_DISCORD_IMAGE` change the text and image. If Discord isn't running it retries quietly every 30 seconds.
 
 None of this touches the shader translator, so an existing shader cache stays valid.
@@ -221,6 +226,23 @@ larp ends with `TerminateProcess`, which skips the profiler's exit-time save, so
 - Comparing single functions between the traces doesn't work after PGO: it inlines small helpers into their callers (`stage_lists` "grew" from 1.9% to 4.8% by absorbing them).
 - **Build it yourself** with `tools/zen3-perf/pgo.ps1` (see [Using it](#using-it)); the release has a ready-made PGO `larp.exe`. A profile matches the source it was recorded from, so after larger code changes record a new one.
 
+### Performance review, 9 December 2026: PGO trained on play only
+
+The first profile counted everything from launch: start-up, loading, the world streaming in and menus weighed as much as play. It was also recorded before the prefetch and flush-to-zero changes. The second one was recorded on the current source, keeping only stretches of play: 31 of 47 stretches (15.5 minutes) were kept, and those dropped included loading screens drawing 2 draws a frame. One 10-minute session was then played with the new build.
+
+**Frame times** (median ms per frame by draws per frame, the number of 5-second reports in parentheses; reports while pipelines were being made left out):
+
+| Build | 6–8k | 8–10k | 10–12k | 12–14k | Mean, 6k+ | p75, 6k+ |
+|---|---|---|---|---|---|---|
+| PGO, first profile | — | 34.5 (12) | 36.2 (38) | 39.0 (13) | 36.9 | 39.0 |
+| First profile + prefetch + flush-to-zero | 33.4 (86) | 36.2 (91) | 40.4 (35) | 43.7 (12) | 37.5 | 40.1 |
+| First profile, both switched off | 34.4 (101) | 36.2 (100) | 40.4 (36) | 43.4 (25) | 39.5 | 42.4 |
+| **PGO, play-only profile** | **33.3** (17) | **33.6** (32) | **34.5** (70) | **35.9** (26) | **35.3** | **36.5** |
+
+- **Heavy scenes improved most:** at 10–12k draws, 34.5 ms against 36.2–40.4 ms; at 12–14k, 35.9 ms against 39.0–43.7 ms. Up to 10k draws the game now sits at its 30 fps cap.
+- The gap (2–8 ms) is larger than the spread between the earlier sessions of one build (up to about 4.7 ms in the same bin), but every row is a different session and route: indicative, not a same-scene A/B.
+- **The prefetch and flush-to-zero alone:** an on/off pair of 20-second CPU traces gave `stage_lists` 10.5% vs 9.9% of larp's time and Opus 6.1% vs 4.7%, and the frame times above match within noise. The two scenes differed too much (larp did about twice the work per draw in one) to see an effect of a few percent either way.
+
 ### Tried and dropped: an AVX2 copy for reads of console memory
 
 `larp_read_in_place` (one `rep movsb`, about 1% of all CPU) copies console memory for the translator. A standalone benchmark on the Ryzen 5 5600 showed an AVX2 copy loop 2–4× faster up to 8 KiB and about 2× from 1 MiB. In game, the AVX2 copy took the same share of larp's time as `rep movsb` (5.0% vs 4.9%): these reads wait on memory the game has just written from other cores, and a benchmark with warm caches doesn't show that. It was reverted. Lesson for this fork: every change is measured in game with a trace, not only in a benchmark.
@@ -257,7 +279,7 @@ larp ends with `TerminateProcess`, which skips the profiler's exit-time save, so
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\zen3-perf\pgo.ps1 -Stage train -Package <package>
 ```
 
-Then play 10–15 minutes of varied gameplay (the training build runs slower; the log says `pgo: training build`) and quit as usual. Then:
+Then play 15–20 minutes of varied gameplay (the training build runs slower; the log says `pgo: training build`) and quit as usual. Only play is kept: the log says `pgo: 30 s of play kept` for each stretch; aim for 20 or more. `LARP_PGO_MIN_DRAWS` (default 3000) sets the draws a frame below which a stretch counts as loading or menus. Then:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\zen3-perf\pgo.ps1 -Stage merge -Package <package>
