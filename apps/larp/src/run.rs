@@ -171,6 +171,9 @@ pub fn run(
     larp_hle::modules::xmem::reserve_low4g_cushion();
     // Which processors title threads run on, before anything starts one.
     larp_hle::modules::placement::start();
+    // Discord Rich Presence, when LARP_DISCORD_APP_ID names an application (off otherwise).
+    #[cfg(windows)]
+    crate::discord::start();
     // (The settings file was loaded above, before the button prompts, and so before the hooks that read it.)
     if let Some(res) = larp_hle::settings::requested_resolution() {
         crate::hooks::ui_pool_for_resolution(

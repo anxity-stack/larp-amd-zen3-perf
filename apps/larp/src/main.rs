@@ -9,6 +9,8 @@ mod agility;
 mod alloc;
 mod census;
 mod copyback;
+#[cfg(windows)]
+mod discord;
 mod heap_events;
 mod hooks;
 mod inspect;

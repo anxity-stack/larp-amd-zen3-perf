@@ -7,6 +7,14 @@
 //! overlap there.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The title's frames a second over the last report (about a second), in hundredths: 0 before the first.
+static HOST_FPS_CENTI: AtomicU32 = AtomicU32::new(0);
+
+/// The title's frames a second over the last report, without generated frames (0 before the first).
+pub fn host_fps() -> f32 {
+    HOST_FPS_CENTI.load(Ordering::Relaxed) as f32 / 100.0
+}
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -13172,6 +13180,7 @@ impl Meter {
         let drawn = crate::draw::drawn();
         let frames = f64::from(self.frames);
         let fps = frames / elapsed.as_secs_f64();
+        HOST_FPS_CENTI.store((fps * 100.0).clamp(0.0, u32::MAX as f64) as u32, Ordering::Relaxed);
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
