@@ -11,7 +11,7 @@ This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd
 - adds optional Discord Rich Presence;
 - ships a live performance monitor (`tools/zen3-perf/`);
 - supports a **profile-guided (PGO) build**, trained on real play (larp needs about 8.5% less CPU; heavy scenes 5–12% faster);
-- trains that profile **on play only** (no loading or menus), which brought heavy scenes to 34.5–35.9 ms per frame, close to the 30 fps cap.
+- trains that profile **on play only** (no loading or menus): heavy scenes of 10–14k draws take 35.8–38.5 ms per frame, a modest gain over the first profile.
 
 All of it sits on top of the larp-amd 4.6.1 merge commit (`6b5c936`).
 
@@ -228,7 +228,9 @@ larp ends with `TerminateProcess`, which skips the profiler's exit-time save, so
 
 ### Performance review, 9 December 2026: PGO trained on play only
 
-The first profile counted everything from launch: start-up, loading, the world streaming in and menus weighed as much as play. It was also recorded before the prefetch and flush-to-zero changes. The second one was recorded on the current source, keeping only stretches of play: 31 of 47 stretches (15.5 minutes) were kept, and those dropped included loading screens drawing 2 draws a frame. One 10-minute session was then played with the new build.
+The first profile counted everything from launch: start-up, loading, the world streaming in and menus weighed as much as play. It was also recorded before the prefetch and flush-to-zero changes. The second one was recorded on the current source, keeping only stretches of play: 31 of 47 stretches (15.5 minutes) were kept, and those dropped included loading screens drawing 2 draws a frame. One 74-minute session was then played with the new build.
+
+**Corrected 10 December 2026:** the first version of this review used only the session's first 12 minutes (148 reports), which flattered the new profile. The table and notes below use the whole session (439 reports).
 
 **Frame times** (median ms per frame by draws per frame, the number of 5-second reports in parentheses; reports while pipelines were being made left out):
 
@@ -237,10 +239,10 @@ The first profile counted everything from launch: start-up, loading, the world s
 | PGO, first profile | — | 34.5 (12) | 36.2 (38) | 39.0 (13) | 36.9 | 39.0 |
 | First profile + prefetch + flush-to-zero | 33.4 (86) | 36.2 (91) | 40.4 (35) | 43.7 (12) | 37.5 | 40.1 |
 | First profile, both switched off | 34.4 (101) | 36.2 (100) | 40.4 (36) | 43.4 (25) | 39.5 | 42.4 |
-| **PGO, play-only profile** | **33.3** (17) | **33.6** (32) | **34.5** (70) | **35.9** (26) | **35.3** | **36.5** |
+| **PGO, play-only profile** | **33.3** (112) | **33.7** (112) | **35.8** (137) | **38.5** (67) | **36.0** | **37.7** |
 
-- **Heavy scenes improved most:** at 10–12k draws, 34.5 ms against 36.2–40.4 ms; at 12–14k, 35.9 ms against 39.0–43.7 ms. Up to 10k draws the game now sits at its 30 fps cap.
-- The gap (2–8 ms) is larger than the spread between the earlier sessions of one build (up to about 4.7 ms in the same bin), but every row is a different session and route: indicative, not a same-scene A/B.
+- **A modest gain:** at 10–12k draws, 35.8 ms against 36.2–40.4 ms; at 12–14k, 38.5 ms against 39.0–43.7 ms; up to 10k draws the game sits at its 30 fps cap. The slowest quarter of frames (p75) is 37.7 ms against 39.0–42.4 ms.
+- The gain (0.4–5 ms) is within the spread between the earlier sessions of one build (up to about 4.7 ms in the same bin), and every row is a different session and route: the new profile is at least as fast as the first one, and likely a little faster, not a proven large gain.
 - **The prefetch and flush-to-zero alone:** an on/off pair of 20-second CPU traces gave `stage_lists` 10.5% vs 9.9% of larp's time and Opus 6.1% vs 4.7%, and the frame times above match within noise. The two scenes differed too much (larp did about twice the work per draw in one) to see an effect of a few percent either way.
 
 ### Tried and dropped: an AVX2 copy for reads of console memory

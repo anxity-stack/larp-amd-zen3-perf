@@ -13,7 +13,7 @@
 > - At normal density this build is about **5–10% faster than larp-amd 4.6.1** at the same draw count (mimalloc and `LARP_SLEEP0=switch` did most of that).
 > - Lower density is the biggest gain: the game's own pedestrian and traffic simulation is the largest CPU cost, so streets get emptier but frames get faster and smoother.
 > - **Profile-guided build (PGO):** larp needs about 8.5% less CPU; heavy scenes (10k+ draws) run 5–12% faster, and Leonida Keys at density 0.6 now holds the game's 30 fps cap most of the time (median 33.5 ms, p75 37.3 ms).
-> - **PGO trained on play only** (no loading or menus): heavy scenes of 10–14k draws now take 34.5–35.9 ms per frame, against 36–44 ms with the first profile, close to the 30 fps cap.
+> - **PGO trained on play only** (no loading or menus): heavy scenes of 10–14k draws take 35.8–38.5 ms per frame, against 36–44 ms with the first profile: a modest gain.
 > - Lowering resolution doesn't help on this PC: the CPU, not the GPU, sets the frame rate.
 > - A few sessions on one PC: indicative, not a benchmark. **The ready-built `larp.exe` in [Releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) runs on AMD Zen 3 or newer only.**
 
