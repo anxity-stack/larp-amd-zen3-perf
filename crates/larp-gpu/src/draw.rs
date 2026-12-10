@@ -7714,6 +7714,7 @@ mod tests {
         forget_heap_at(kept);
     }
 }
+
 #[cfg(test)]
 mod picks_tests {
     use std::sync::Arc;
