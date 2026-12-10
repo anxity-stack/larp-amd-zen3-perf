@@ -170,8 +170,8 @@ pub fn set_hook_targets(
     STATE.set_hook_targets(crowd_cap, crowd, traffic);
 }
 
-/// Reads the start-up densities (larp-amd-zen3-perf: larp-amd has no slider
-/// for them in its F10 menu): `LARP_CROWD_DENSITY` and `LARP_TRAFFIC_DENSITY`,
+/// Reads the start-up densities set by variable (larp-amd-zen3-perf; the F10
+/// menu sets them too): `LARP_CROWD_DENSITY` and `LARP_TRAFFIC_DENSITY`,
 /// multipliers from 0 to 1.5 (1 = the game's own, unset = 1).
 pub fn from_env() {
     let read = |name: &str| -> Option<f32> {
@@ -185,8 +185,14 @@ pub fn from_env() {
         }
     };
     let (crowd_env, traffic_env) = (read("LARP_CROWD_DENSITY"), read("LARP_TRAFFIC_DENSITY"));
-    set_crowd(crowd_env);
-    set_traffic(traffic_env);
+    // Only what a variable names: the F10 menu's values (`settings`, read
+    // before the hooks are placed) stay otherwise.
+    if crowd_env.is_some() {
+        set_crowd(crowd_env);
+    }
+    if traffic_env.is_some() {
+        set_traffic(traffic_env);
+    }
     if crowd_env.is_some() || traffic_env.is_some() {
         tracing::info!(
             "population: crowd density x{:.2} (most active pedestrians x{:.2}), traffic density x{:.2} \

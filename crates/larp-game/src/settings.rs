@@ -59,6 +59,12 @@ pub enum Target {
     FirstPerson,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
+    /// Pedestrian density, a multiplier of the title's own
+    /// (`larp_hle::population`): 0 to 1.5.
+    CrowdDensity,
+    /// Road traffic and parked car density, a multiplier of the title's
+    /// own (`larp_hle::population`): 0 to 1.5.
+    TrafficDensity,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -88,6 +94,7 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::DarnerMouse => Some("off"),
+            Target::CrowdDensity | Target::TrafficDensity => Some("1 (the game's own)"),
         }
     }
 
@@ -108,6 +115,8 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::DarnerMouse
+            | Target::CrowdDensity
+            | Target::TrafficDensity
             | Target::Language => false,
         }
     }
@@ -193,6 +202,20 @@ const fn c(text: &'static str, value: f64) -> Choice {
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
+/// Population density multipliers ([`Target::CrowdDensity`], [`Target::TrafficDensity`]).
+const DENSITY: &[Choice] = &[
+    c("0", 0.0),
+    c("0.25", 0.25),
+    c("0.4", 0.4),
+    c("0.5", 0.5),
+    c("0.6", 0.6),
+    c("0.7", 0.7),
+    c("0.8", 0.8),
+    c("0.9", 0.9),
+    c("1", 1.0),
+    c("1.25", 1.25),
+    c("1.5", 1.5),
+];
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
 
 const fn field(at: usize, kind: Kind) -> Target {
@@ -396,6 +419,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: Some("LARP_ANTILAG2"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "Pedestrians the game spawns, as a part of its own number. Lower is much lighter on the CPU in busy areas (0.6 gave about +26% fps in Leonida Keys on a Ryzen 5 5600), with emptier streets. Changes as new people spawn.",
+        target: Target::CrowdDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "Road traffic and parked cars the game spawns, as a part of its own number. Lower is lighter on the CPU, with emptier roads. Changes as new cars spawn.",
+        target: Target::TrafficDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "texture_detail",

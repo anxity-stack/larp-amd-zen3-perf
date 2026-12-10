@@ -53,7 +53,8 @@ On a CPU-bound PC (Ryzen 5 5600 with 6 cores and 12 threads, RX 9070 XT), the ga
   - The executable then runs only on that CPU family or newer.
 
 - **Crowd and traffic density** (`crates/larp-hle/src/population.rs`, `apps/larp/src/hooks.rs`): a port of upstream's unmerged live sliders by Zeref (see the next section). The game's five density getters (pedestrians, pedestrian cap, scenario pedestrians, road traffic, parked cars) are detoured and their result scaled.
-  - larp-amd's F10 menu is built differently, so instead of sliders the values are read at start: **`LARP_CROWD_DENSITY`** and **`LARP_TRAFFIC_DENSITY`**, from `0` to `1.5` (unset = `1`, the game's own).
+  - **In the F10 menu** as *Crowd density* and *Traffic density* (`crowd_density`, `traffic_density` in `settings.ini`), from `0` to `1.5` (`1` = the game's own), applied live: the change shows as new people and cars spawn. upstream's sliders don't fit larp-amd's menu, so these are two of its usual options.
+  - **`LARP_CROWD_DENSITY`** and **`LARP_TRAFFIC_DENSITY`** set the same and win over `settings.ini` at start (as every option's variable does): leave them out of `extra-env.txt` to keep what the menu sets.
   - The pedestrian cap never goes above the game's own, so pools can't overflow.
   - Each hook checks the game's bytes before patching. If any hook of a group fails, that group stays at the game's own density, and the log says so.
   - The log confirms the values at start: `population: crowd density x0.60 …`.
