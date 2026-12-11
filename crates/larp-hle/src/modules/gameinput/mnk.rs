@@ -230,6 +230,14 @@ pub struct MouseSettings {
     /// `MouseRadialSensitivity`: the weapon wheel's stick per mouse count
     /// (unset: 0.004, the edge 250 counts from the middle).
     pub radial_sensitivity: Option<f32>,
+    /// `TapButtons = X, ...`: pad buttons the keys press as a tap only, at
+    /// most `TapMs` however long the key is held, on foot with nothing open
+    /// over the world. GTA VI opens the weapon wheel when X is held, so a held melee
+    /// key (`X = R`) opened the wheel instead of fighting. None by default.
+    pub tap_buttons: u32,
+    /// `TapMs`: how long a `TapButtons` press lasts (30 to 500; 100, three
+    /// frames at 30 fps).
+    pub tap_ms: u32,
 }
 
 impl Default for MouseSettings {
@@ -246,6 +254,8 @@ impl Default for MouseSettings {
             raw_thread: true,
             drive_fire_tap_ms: 80,
             radial_sensitivity: None,
+            tap_buttons: 0,
+            tap_ms: 100,
         }
     }
 }
@@ -307,6 +317,22 @@ impl MouseSettings {
                 .ok()
                 .filter(|v| v.is_finite() && (MIN_WHEEL_SENS..=MAX_WHEEL_SENS).contains(v))
                 .map(|v| self.radial_sensitivity = Some(v))
+                .is_some(),
+            "tapbuttons" => value
+                .split(',')
+                .map(|name| {
+                    let name = name.split(['#', ';']).next().unwrap_or("").trim();
+                    BUTTON_NAMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|&(_, bit)| bit)
+                })
+                .try_fold(0, |all, bit| bit.map(|b| all | b))
+                .map(|bits| self.tap_buttons = bits)
+                .is_some(),
+            "tapms" => value
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|v| (30..=500).contains(v))
+                .map(|v| self.tap_ms = v)
                 .is_some(),
             _ => return None,
         };
@@ -982,6 +1008,32 @@ static WHEEL_PULSE: Mutex<WheelPulse> = Mutex::new(WheelPulse::new());
 static RAW_THREAD: AtomicBool = AtomicBool::new(false);
 /// Driving: when the left button went down (µs, +1 so 0 is "up").
 static DRIVE_FIRE_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// When each `TapButtons` button went down (µs, +1 so 0 is "up"), by bit.
+static TAP_SINCE: Mutex<[u64; 32]> = Mutex::new([0; 32]);
+
+/// `buttons` with each of `taps` held longer than `tap_us` let go (`since`:
+/// when each went down, kept between calls; `now` +1 so it is never 0).
+fn tap_only(buttons: u32, taps: u32, since: &mut [u64; 32], now: u64, tap_us: u64) -> u32 {
+    let mut out = buttons;
+    for i in 0..32 {
+        let bit = 1u32 << i;
+        if taps & bit == 0 {
+            continue;
+        }
+        if buttons & bit == 0 {
+            since[i] = 0;
+            continue;
+        }
+        if since[i] == 0 {
+            since[i] = now;
+        }
+        if now.saturating_sub(since[i]) >= tap_us {
+            out &= !bit;
+        }
+    }
+    out
+}
 
 /// Driving with the left button held `held_us`: whether RB is down now, in taps
 /// of `tap_us` with as long a pause between (`tap_us` 0: held throughout).
@@ -1693,8 +1745,14 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let k = stand_in_pad(&keys, seat, menu);
     let m = mouse_pad(seat, radio);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
+    let mut buttons = k.buttons | m.buttons;
+    if MOUSE.tap_buttons != 0 {
+        let taps = if menu == Menu::None && seat == VehicleSeat::None { MOUSE.tap_buttons } else { 0 };
+        let tap_us = u64::from(MOUSE.tap_ms) * 1_000;
+        buttons = tap_only(buttons, taps, &mut lock(&TAP_SINCE), now_us() + 1, tap_us);
+    }
     let pad = PadState {
-        buttons: k.buttons | m.buttons,
+        buttons,
         left_trigger: further(k.left_trigger, m.left_trigger),
         right_trigger: further(k.right_trigger, m.right_trigger),
         left_x: k.left_x,
@@ -1710,6 +1768,22 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_button_held_is_let_go_after_the_tap() {
+        let mut since = [0; 32];
+        // X goes down at 1: held for 99 ms it stays, at 100 ms it is let go.
+        assert_eq!(tap_only(X | A, X, &mut since, 1, 100_000), X | A);
+        assert_eq!(tap_only(X | A, X, &mut since, 99_001, 100_000), X | A);
+        assert_eq!(tap_only(X | A, X, &mut since, 100_001, 100_000), A);
+        assert_eq!(tap_only(X, X, &mut since, 900_000, 100_000), 0);
+        // Let go and pressed again: a new tap.
+        assert_eq!(tap_only(0, X, &mut since, 900_100, 100_000), 0);
+        assert_eq!(tap_only(X, X, &mut since, 900_200, 100_000), X);
+        // A button not named passes as it is; none named, nothing changes.
+        assert_eq!(tap_only(A, X, &mut since, 5_000_000, 100_000), A);
+        assert_eq!(tap_only(X, 0, &mut since, 9_000_000, 100_000), X);
+    }
 
     #[test]
     fn bindings_with_a_byte_order_mark_are_read() {
@@ -1997,6 +2071,12 @@ mod tests {
         assert!(drive_fire_down(160_000, tap));
         // 0: held as long as the button.
         assert!(drive_fire_down(5_000_000, 0));
+        let b = parse("TapButtons = X, lb\nTapMs = 120\n").unwrap();
+        assert_eq!(b.mouse.tap_buttons, X | LEFT_SHOULDER);
+        assert_eq!(b.mouse.tap_ms, 120);
+        assert_eq!(MouseSettings::default().tap_buttons, 0);
+        assert!(parse("TapButtons = Z\n").is_err());
+        assert!(parse("TapMs = 5\n").is_err());
         let b = parse("MouseDriveFireTapMs = 0\n").unwrap();
         assert_eq!(b.mouse.drive_fire_tap_ms, 0);
         assert_eq!(MouseSettings::default().drive_fire_tap_ms, 80);

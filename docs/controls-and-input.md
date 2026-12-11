@@ -85,6 +85,10 @@ In any wheel, left and right mouse are RT and LT in every seat (the weapon wheel
 through a slot's weapons with them, as its LMB / RMB prompts show), and every click is held
 at least 60 ms so the game sees it.
 
+GTA VI opens the weapon wheel when X is held. With `TapButtons = X` (and `TapMs`, 30 to
+500, default 100), a key that presses X gives it only a tap that long on foot, however long
+the key is held, so holding the melee key (`X = R`) fights instead of opening the wheel.
+
 While the phone is open, `Phone.<button> = keys` binds keys there; with no such line, the
 mouse wheel moves through it as the D-pad does (wheel up = D-pad up, down = D-pad down).
 The phone is recognised by guessed names of its HUD component: if larp's log never says
