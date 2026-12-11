@@ -17,7 +17,7 @@
 //! waits for the hook's prologue to match that build's bytes.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use larp_loader::callhook::{self, Regs};
 
@@ -585,6 +585,28 @@ unsafe fn is_ped_driver_of_vehicle(base: usize, veh: u64, local_player: u64) -> 
     }
 }
 
+/// The vehicle type the last seat check read (`u32::MAX`: none), for the
+/// seat's log line: GTA VI's types are not all known.
+static LAST_VEH_TYPE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The vehicle types that are aircraft, as a mask by type:
+/// `LARP_AIRCRAFT_TYPES=1,5,6` (the numbers the seat's log line shows),
+/// else GTA V's ([`VEH_TYPE_AIRCRAFT_MASK`]).
+fn aircraft_types() -> u32 {
+    static MASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MASK.get_or_init(|| {
+        let Ok(list) = std::env::var("LARP_AIRCRAFT_TYPES") else {
+            return VEH_TYPE_AIRCRAFT_MASK;
+        };
+        let mask = list
+            .split(',')
+            .filter_map(|n| n.trim().parse::<u32>().ok().filter(|n| *n < 32))
+            .fold(0, |all, n| all | 1 << n);
+        tracing::info!(mask = format_args!("{mask:#x}"), list, "mouse and keyboard: aircraft vehicle types");
+        mask
+    })
+}
+
 unsafe fn is_aircraft_vehicle(veh: u64) -> bool {
     let veh = veh & !0x0f;
     if !ptr_ok(veh) {
@@ -599,7 +621,8 @@ unsafe fn is_aircraft_vehicle(veh: u64) -> bool {
             return false;
         }
         let veh_type = ((model_info + VEH_MODEL_TYPE_OFF) as *const u32).read_unaligned();
-        veh_type <= 6 && ((VEH_TYPE_AIRCRAFT_MASK >> veh_type) & 1) != 0
+        LAST_VEH_TYPE.store(veh_type, Ordering::Relaxed);
+        veh_type < 32 && ((aircraft_types() >> veh_type) & 1) != 0
     }
 }
 
@@ -628,6 +651,7 @@ unsafe fn vehicle_seat_for_player(base: usize, local_player: u64) -> VehicleSeat
 /// The local player's vehicle seat (read-only, for the 8 ms input poll).
 pub fn vehicle_seat() -> VehicleSeat {
     let base = READ_BASE.load(Ordering::Acquire);
+    LAST_VEH_TYPE.store(u32::MAX, Ordering::Relaxed);
     let seat = if base == 0 || is_menu_or_paused() {
         VehicleSeat::None
     } else {
@@ -643,7 +667,13 @@ pub fn vehicle_seat() -> VehicleSeat {
         VehicleSeat::AircraftPilot => 3,
     };
     if LAST_LOGGED_SEAT.swap(code, Ordering::Relaxed) != code {
-        tracing::info!(?seat, "mouse and keyboard: vehicle seat changed");
+        let veh_type = LAST_VEH_TYPE.load(Ordering::Relaxed);
+        if veh_type == u32::MAX {
+            tracing::info!(?seat, "mouse and keyboard: vehicle seat changed");
+        } else {
+            // GTA VI's vehicle types (planes, helicopters) for LARP_AIRCRAFT_TYPES.
+            tracing::info!(?seat, veh_type, "mouse and keyboard: vehicle seat changed");
+        }
     }
     seat
 }

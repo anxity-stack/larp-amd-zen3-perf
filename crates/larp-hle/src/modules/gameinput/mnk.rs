@@ -238,6 +238,11 @@ pub struct MouseSettings {
     /// `TapMs`: how long a `TapButtons` press lasts (30 to 500; 100, three
     /// frames at 30 fps).
     pub tap_ms: u32,
+    /// `AircraftKeys`: piloting, GTA V PC's keys ([`aircraft_pad`]): W and S
+    /// throttle (RT, LT), A and D yaw (LB, RB), numpad 8 / 5 pitch and 4 / 6
+    /// roll (the left stick), and the mouse buttons off the triggers. On by
+    /// default; off, the pilot's seat is as on foot.
+    pub aircraft_keys: bool,
 }
 
 impl Default for MouseSettings {
@@ -256,6 +261,7 @@ impl Default for MouseSettings {
             radial_sensitivity: None,
             tap_buttons: 0,
             tap_ms: 100,
+            aircraft_keys: true,
         }
     }
 }
@@ -327,6 +333,7 @@ impl MouseSettings {
                 .try_fold(0, |all, bit| bit.map(|b| all | b))
                 .map(|bits| self.tap_buttons = bits)
                 .is_some(),
+            "aircraftkeys" => parse_bool(value).map(|v| self.aircraft_keys = v).is_some(),
             "tapms" => value
                 .trim()
                 .parse::<u32>()
@@ -1008,6 +1015,36 @@ static WHEEL_PULSE: Mutex<WheelPulse> = Mutex::new(WheelPulse::new());
 static RAW_THREAD: AtomicBool = AtomicBool::new(false);
 /// Driving: when the left button went down (µs, +1 so 0 is "up").
 static DRIVE_FIRE_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+const VK_NUMPAD4: u8 = 0x64;
+const VK_NUMPAD5: u8 = 0x65;
+const VK_NUMPAD6: u8 = 0x66;
+const VK_NUMPAD8: u8 = 0x68;
+
+/// Piloting a plane or a helicopter with GTA V PC's keys, from the pad the
+/// keys made as on foot (`k`) and the keys held: what moved the left stick
+/// forward and back (W, S) is the throttle (RT) and its decrease (LT), left
+/// and right (A, D) the yaw (LB, RB, GTA's rudder on the pad); the left
+/// stick is the numpad's: 8 nose down (forward), 5 nose up, 4 and 6 roll
+/// (num lock on). Bound triggers and bumpers (Tab, Q) still press theirs.
+fn aircraft_pad(k: PadState, keys: &[KeyState]) -> PadState {
+    let held = |vk: u8| if keys.iter().any(|key| key.virtual_key == vk) { 1.0 } else { 0.0 };
+    let mut buttons = k.buttons;
+    if k.left_x < 0.0 {
+        buttons |= LEFT_SHOULDER;
+    }
+    if k.left_x > 0.0 {
+        buttons |= RIGHT_SHOULDER;
+    }
+    PadState {
+        buttons,
+        left_trigger: k.left_trigger.max(if k.left_y < 0.0 { 1.0 } else { 0.0 }),
+        right_trigger: k.right_trigger.max(if k.left_y > 0.0 { 1.0 } else { 0.0 }),
+        left_x: held(VK_NUMPAD6) - held(VK_NUMPAD4),
+        left_y: held(VK_NUMPAD8) - held(VK_NUMPAD5),
+        ..k
+    }
+}
 
 /// When each `TapButtons` button went down (µs, +1 so 0 is "up"), by bit.
 static TAP_SINCE: Mutex<[u64; 32]> = Mutex::new([0; 32]);
@@ -1742,8 +1779,14 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     } else {
         Menu::None
     };
-    let k = stand_in_pad(&keys, seat, menu);
-    let m = mouse_pad(seat, radio);
+    let mut k = stand_in_pad(&keys, seat, menu);
+    let mut m = mouse_pad(seat, radio);
+    if seat == VehicleSeat::AircraftPilot && MOUSE.aircraft_keys && menu == Menu::None {
+        k = aircraft_pad(k, &keys);
+        // The mouse buttons are the triggers, which piloting are the throttle.
+        m.left_trigger = 0.0;
+        m.right_trigger = 0.0;
+    }
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     let mut buttons = k.buttons | m.buttons;
     if MOUSE.tap_buttons != 0 {
@@ -2104,6 +2147,29 @@ mod tests {
         assert_eq!(w.pending, WheelPulse::MAX_PENDING - 1);
         w.step(-120, 10_000, pulse);
         assert_eq!(w.pending, -1);
+    }
+
+    #[test]
+    fn piloting_has_gta_v_pc_keys() {
+        let key = |scan_code, virtual_key| KeyState { scan_code, virtual_key, ..Default::default() };
+        let on_foot = |keys: &[KeyState]| stand_in_pad(keys, VehicleSeat::None, Menu::None);
+        let w = [key(0x11, b'W')];
+        let p = aircraft_pad(on_foot(&w), &w);
+        assert_eq!((p.right_trigger, p.left_trigger, p.left_y), (1.0, 0.0, 0.0));
+        let s = [key(0x1F, b'S')];
+        let p = aircraft_pad(on_foot(&s), &s);
+        assert_eq!((p.right_trigger, p.left_trigger, p.left_y), (0.0, 1.0, 0.0));
+        let a = [key(0x1E, b'A')];
+        let p = aircraft_pad(on_foot(&a), &a);
+        assert_eq!((p.buttons & LEFT_SHOULDER, p.left_x), (LEFT_SHOULDER, 0.0));
+        let d = [key(0x20, b'D')];
+        assert_ne!(aircraft_pad(on_foot(&d), &d).buttons & RIGHT_SHOULDER, 0);
+        let num = [key(0x48, VK_NUMPAD8), key(0x4D, VK_NUMPAD6)];
+        let p = aircraft_pad(on_foot(&num), &num);
+        assert_eq!((p.left_y, p.left_x), (1.0, 1.0));
+        let num = [key(0x4C, VK_NUMPAD5), key(0x4B, VK_NUMPAD4)];
+        let p = aircraft_pad(on_foot(&num), &num);
+        assert_eq!((p.left_y, p.left_x), (-1.0, -1.0));
     }
 
     #[test]

@@ -85,6 +85,14 @@ In any wheel, left and right mouse are RT and LT in every seat (the weapon wheel
 through a slot's weapons with them, as its LMB / RMB prompts show), and every click is held
 at least 60 ms so the game sees it.
 
+In the pilot's seat of a plane or a helicopter (`AircraftKeys = on`, the default), the keys
+are GTA V PC's: `W` / `S` throttle (RT / LT), `A` / `D` yaw (LB / RB), numpad `8` / `5` nose
+down / up and `4` / `6` roll (the left stick, num lock on); the mouse buttons stop pressing
+the triggers, which piloting are the throttle. larp tells the pilot's seat from the vehicle's
+type: the log's `vehicle seat changed` line shows `veh_type`, and if a plane or a helicopter
+shows as `seat=Driver`, put its numbers in `LARP_AIRCRAFT_TYPES` (for example
+`LARP_AIRCRAFT_TYPES=1,5,6` in `tools-zen3\extra-env.txt`).
+
 GTA VI opens the weapon wheel when X is held. With `TapButtons = X` (and `TapMs`, 30 to
 500, default 100), a key that presses X gives it only a tap that long on foot, however long
 the key is held, so holding the melee key (`X = R`) fights instead of opening the wheel.
@@ -148,9 +156,9 @@ nothing on the Xbox pad to press.
 | Driving | Drive-by / vehicle weapon | Right / left mouse | right mouse = LB, left = RB (Darner) | Differs; left as Darner set it |
 | Driving | Look behind | `C` | `C` (RS) | **Now default** |
 | Driving | Exit vehicle | `F` | `F` (Y) | Same |
-| Aircraft | Throttle up / down | `W` / `S` | `W` / `S` pitch (left stick) | Differs: no aircraft-only bindings yet |
-| Aircraft | Yaw | `A` / `D` | `A` / `D` roll (left stick) | Differs, as above |
-| Aircraft | Pitch / roll | Numpad `8` `5` / `4` `6` | none | Differs, as above |
+| Aircraft | Throttle up / down | `W` / `S` | `W` / `S` (RT / LT) | Same (`AircraftKeys = on`) |
+| Aircraft | Yaw | `A` / `D` | `A` / `D` (LB / RB) | Same |
+| Aircraft | Pitch / roll | Numpad `8` `5` / `4` `6` | Numpad `8` `5` / `4` `6` (left stick; num lock on) | Same; the mouse buttons leave the throttle alone |
 | Menus | Pause | `Esc`, `P` | `Esc` (Menu) | **Now default**: `P` = Menu too |
 | Menus | Accept / back | `Enter` / `Backspace`, `Esc` | `Enter` (A) / `Backspace` (B) | Same |
 | Menus | Map | from the pause menu | from the pause menu | Same |
