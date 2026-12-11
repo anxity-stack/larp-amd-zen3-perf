@@ -435,31 +435,37 @@ impl Stream {
         }
         // SAFETY: the title's input in its connection memory.
         let bytes = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-        let frames: Vec<f32> = match &mut self.decoder {
+        let unconverted_before = converter.input.len() / channels;
+        // The command's frames go straight onto the converter's input.
+        let added = match &mut self.decoder {
             Some(decoder) => {
-                let mut pcm = vec![0f32; MAX_FRAMES * channels];
-                let Ok(decoded) = decoder.decode(bytes, MAX_FRAMES, &mut pcm) else {
+                let added = with_pcm(channels, |pcm| {
+                    let decoded = decoder.decode(bytes, MAX_FRAMES, pcm).ok()?;
+                    let first = (command.first_frame as usize).min(decoded);
+                    let count = (decoded - first).min(command.frame_count as usize);
+                    converter.input.extend_from_slice(&pcm[first * channels..(first + count) * channels]);
+                    Some(count)
+                });
+                let Some(added) = added else {
                     result.error = BAD_PACKET;
                     return;
                 };
-                let first = (command.first_frame as usize).min(decoded);
-                let count = (decoded - first).min(command.frame_count as usize);
-                pcm[first * channels..(first + count) * channels].to_vec()
+                added
             }
             None => {
-                let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+                let (samples, _) = bytes.as_chunks::<4>();
                 let count = samples.len() / channels;
+                let sample = |i: usize| f32::from_le_bytes(samples[i]);
                 if connection.options & DEINTERLEAVED_INPUT != 0 && channels == 2 {
-                    (0..count).flat_map(|i| [samples[i], samples[count + i]]).collect()
+                    converter.input.extend((0..count).flat_map(|i| [sample(i), sample(count + i)]));
                 } else {
-                    samples[..count * channels].to_vec()
+                    converter.input.extend((0..count * channels).map(sample));
                 }
+                count
             }
         };
-        let unconverted_before = converter.input.len() / channels;
-        converter.input.extend_from_slice(&frames);
         let used = converter.run(command.target_pitch, command.pitch_ramp);
-        let used_here = used.min(unconverted_before + frames.len() / channels);
+        let used_here = used.min(unconverted_before + added);
 
         let chunk = connection.chunk;
         let deinterleaved = connection.options & DEINTERLEAVED_OUTPUT != 0 && channels == 2;
@@ -469,7 +475,7 @@ impl Stream {
         // Room: a deinterleaved output has its second channel at `chunk`.
         let room = output_length as usize / 4;
         give = give.min(if deinterleaved { room.saturating_sub(chunk).min(chunk) } else { room / channels });
-        let out: Vec<f32> = converter.output.drain(..give * channels).collect();
+        let out = &converter.output;
         // SAFETY: inside the title's output buffer of `output_length` bytes
         // (checked against `room` above), written as bytes: it need not be
         // aligned.
@@ -484,6 +490,7 @@ impl Stream {
                 }
             }
         }
+        converter.output.drain(..give * channels);
         let left = converter.output.len() / channels;
         result.frames = give as u32;
         result.output_length = match (give, deinterleaved) {
@@ -603,7 +610,7 @@ fn opus_log(connection: *const Connection, stream: usize, frames: Option<u32>) {
 fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &mut ApuResult) {
     let channels = decoder.channels();
     let (input, input_length) = (command.input, command.input_length);
-    let (output, output_length) = (command.output, command.output_length);
+    let output = command.output;
     result.input = input;
     result.input_length = input_length;
     result.output = output;
@@ -613,8 +620,40 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     }
     // SAFETY: the title's packet in its connection memory.
     let packet = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-    let mut pcm = vec![0f32; MAX_FRAMES * channels];
-    let decoded = match decoder.decode(packet, MAX_FRAMES, &mut pcm) {
+    with_pcm(channels, |pcm| decode_out(decoder, options, packet, command, result, pcm));
+}
+
+thread_local! {
+    /// The thread's decode buffer: room for the longest packet, made and
+    /// zeroed once rather than per packet (46 KiB for stereo; packets are
+    /// mostly 960 frames, and the title sends thousands a second).
+    static PCM: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with the thread's decode buffer, room for [`MAX_FRAMES`] of
+/// `channels`. What it holds before a decode is the last decode's.
+fn with_pcm<R>(channels: usize, f: impl FnOnce(&mut [f32]) -> R) -> R {
+    PCM.with_borrow_mut(|pcm| {
+        let len = MAX_FRAMES * channels;
+        if pcm.len() < len {
+            pcm.resize(len, 0.0);
+        }
+        f(&mut pcm[..len])
+    })
+}
+
+/// [`process`] past its checks: `packet` decoded into `pcm` and written out.
+fn decode_out(
+    decoder: &mut OpusDecoder,
+    options: u32,
+    packet: &[u8],
+    command: &Process,
+    result: &mut ApuResult,
+    pcm: &mut [f32],
+) {
+    let channels = decoder.channels();
+    let (output, output_length) = (command.output, command.output_length);
+    let decoded = match decoder.decode(packet, MAX_FRAMES, pcm) {
         Ok(n) => n,
         Err(_) => {
             result.error = BAD_PACKET;
