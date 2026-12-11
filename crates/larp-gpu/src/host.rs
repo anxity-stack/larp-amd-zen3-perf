@@ -188,6 +188,19 @@ static SMALL_LISTS: Mutex<Vec<SmallList>> = Mutex::new(Vec::new());
 /// ([`FINISHED`]), which its queue ran behind the list's copies.
 type CopyList = (u64, Option<crate::allocators::Lease>, ID3D12GraphicsCommandList);
 static COPY_LISTS: Mutex<Vec<CopyList>> = Mutex::new(Vec::new());
+/// The same, direct lists, with the copies on the graphics queue
+/// (`crate::perf_flags::copies_inline`).
+static COPY_LISTS_INLINE: Mutex<Vec<CopyList>> = Mutex::new(Vec::new());
+
+/// The pool of the copy lists this run uses ([`COPY_LISTS`] or
+/// [`COPY_LISTS_INLINE`]) and the kind of their allocators.
+fn copy_pool() -> (&'static Mutex<Vec<CopyList>>, usize) {
+    if crate::perf_flags::copies_inline() {
+        (&COPY_LISTS_INLINE, crate::allocators::DIRECT)
+    } else {
+        (&COPY_LISTS, crate::allocators::COPY)
+    }
+}
 
 /// Keeps `small`, closed and sent ahead of submission `number`, with the
 /// copies it names ([`SMALL_LISTS`]).
@@ -200,7 +213,7 @@ fn keep_small(number: u64, (lease, list): Small, held: Vec<std::sync::Arc<crate:
 /// queue ([`COPY_LISTS`]).
 fn keep_copy(number: u64, (lease, list): Small) {
     lease.closed();
-    COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
+    copy_pool().0.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
 }
 
 /// Copies were sent to the copy queue ([`Host::copy_send`]) that its fence
@@ -7021,8 +7034,9 @@ impl Host {
     fn copy_list(&self) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
         let mut dropped_leases = Vec::new();
+        let (pool, kind) = copy_pool();
         let kept = {
-            let mut pool = COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pool = pool.lock().unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back
             // (dropped outside COPY_LISTS so allocator.Reset() does not hold the lock).
             for (_, lease, _) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
@@ -7035,9 +7049,9 @@ impl Host {
         drop(dropped_leases);
         let list = match kept {
             Some(list) => list,
-            None => self.closed_list(crate::allocators::COPY)?,
+            None => self.closed_list(kind)?,
         };
-        match crate::submitzones::host(|| crate::allocators::open(crate::allocators::COPY, &list)) {
+        match crate::submitzones::host(|| crate::allocators::open(kind, &list)) {
             Ok(lease) => Some((lease, list)),
             Err(e) => {
                 tracing::warn!(error = %e, "copy queue: no list");
@@ -7083,6 +7097,9 @@ impl Host {
             return;
         }
         let opt = crate::perf_flags::opt_copy_batch();
+        // The copy queue, or with the copies inline the graphics queue: in
+        // its order ahead of the submission's lists, no wait between them.
+        let target = self.copy_target();
         let mut runs = copy_runs(copies);
         if runs.is_empty() {
             return;
@@ -7161,7 +7178,7 @@ impl Host {
                             emit_run(&list, run, &mut local);
                         }
                         list.Close()?;
-                        self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                        target.ExecuteCommandLists(&[Some(list.cast()?)]);
                         Ok(())
                     })
                 };
@@ -7192,7 +7209,7 @@ impl Host {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     emit_run(&list, run, &mut local);
                     list.Close()?;
-                    self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    target.ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })
             };
@@ -7210,6 +7227,16 @@ impl Host {
         }
     }
 
+    /// The queue the copies go to ([`Host::copy_send`]): the copy queue, or
+    /// the graphics queue with `LARP_COPIES_INLINE=1`.
+    fn copy_target(&self) -> &ID3D12CommandQueue {
+        if crate::perf_flags::copies_inline() {
+            &self.queues[crate::queues::GRAPHICS]
+        } else {
+            &self.copy_queue
+        }
+    }
+
     /// Signals [`Host::copy_fence`] once behind any unsignalled copy-queue
     /// work so [`Host::copy_queue`] can advance and signal concurrently with
     /// CPU submission preparation. Called under the submission lock, as
@@ -7217,8 +7244,8 @@ impl Host {
     fn signal_copies(&self) {
         if COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed) {
             let value = self.copy_sent.load(Ordering::Acquire) + 1;
-            // SAFETY: our queue and its fence.
-            if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
+            // SAFETY: our queue (the one the copies went to) and the fence.
+            if let Err(e) = unsafe { self.copy_target().Signal(&self.copy_fence, value) } {
                 fail(format_args!("the copy queue's fence could not be signalled ({e})"));
             }
             self.copy_sent.store(value, Ordering::Release);
@@ -7243,6 +7270,11 @@ impl Host {
             return;
         }
         waited[queue] = value;
+        // With the copies inline they are on the graphics queue already,
+        // ahead of whatever is sent to it from here on.
+        if crate::perf_flags::copies_inline() && queue == crate::queues::GRAPHICS {
+            return;
+        }
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
         // SAFETY: a plain query.
         if unsafe { self.copy_fence.GetCompletedValue() } >= value {
@@ -9197,6 +9229,11 @@ impl Host {
     /// queue's wait for the copy queue ([`Host::behind_copies`]) is for a
     /// signal the copy queue got before or gets behind this.
     fn copies_behind_tiles(&self) {
+        // With the copies inline they follow the mappings on the graphics
+        // queue itself.
+        if crate::perf_flags::copies_inline() {
+            return;
+        }
         let value = self.tiles_sent.load(Ordering::Relaxed);
         if value <= self.tiles_waited.load(Ordering::Relaxed) {
             return;

@@ -20,6 +20,22 @@ pub(crate) fn fast_heap_tables() -> bool {
     env_bool(&ON, "LARP_FAST_HEAP_TABLES", "fast heap table cache")
 }
 
+/// `LARP_COPIES_INLINE=1`: the copies the copy queue takes
+/// (`crate::host::Host::copy_send`) go to the graphics queue instead, ahead
+/// of the submission that needs them, so the graphics queue never waits for
+/// the copy queue (a measured 0.13 ms of idle card a submission, about
+/// eight a frame, for some 0.4 MB of copies). Off by default: an
+/// experiment. Read once: the queues must not change in a run.
+#[inline]
+pub(crate) fn copies_inline() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("LARP_COPIES_INLINE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on"));
+        tracing::info!(on, "perf: the copy queue's copies on the graphics queue (LARP_COPIES_INLINE)");
+        on
+    })
+}
+
 #[inline]
 pub(crate) fn opt_copy_batch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

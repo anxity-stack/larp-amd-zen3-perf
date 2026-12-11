@@ -25,6 +25,7 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_CONTROLS` | `auto`, `mnk`, `pad` | `auto` | `mnk` forces PC Mouse & Keyboard mode; `pad` disables Raw Input mouse capture; `auto` uses KB+M until a gamepad is used. |
 | `LARP_MOUSE_SENS` | float (e.g. `1.0`, `1.5`) | `1.0` | Mouse look sensitivity multiplier (can also be set in `controls.ini`). |
 | `LARP_AIRCRAFT_TYPES` | vehicle type numbers, e.g. `1,5,6` | GTA V's | Which vehicle types are aircraft, for the pilot's keys (`AircraftKeys`). The log's `vehicle seat changed` line shows each vehicle's `veh_type`. |
+| `LARP_COPIES_INLINE` | `1` to enable | off | Experiment: the layer's uploads that go to the copy queue (the fed graphics heap, buffer objects, pieces) go to the graphics queue ahead of the submission instead, so the graphics queue never waits for the copy queue (measured: about 0.13 ms of idle card per submission, eight a frame). Watch for flickering or wrong textures; remove the line to go back. |
 | `LARP_MOUSE_INVERT_Y` | `0`, `1` | `0` | Inverts vertical mouse look when `1`. |
 | `LARP_WHEEL_SCROLL_INVERT` | `0`, `1` | `0` | Inverts scroll-wheel weapon/radio cycling direction. |
 | `LARP_VEHICLE_AUTO_CENTER` | `0`, `1` | `1` | Set `0` to keep the vehicle camera where you left it (no auto-center; build 1.0.2.1). Also `vehicle_auto_center` in `controls.ini`. |
