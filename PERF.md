@@ -13,6 +13,14 @@ This repository is a fork of **[larp-amd](https://github.com/iceboerg00/larp-amd
 - supports a **profile-guided (PGO) build**, trained on real play (larp needs about 8.5% less CPU; heavy scenes 5–12% faster);
 - trains that profile **on play only** (no loading or menus): heavy scenes of 10–14k draws take 35.8–38.5 ms per frame, a modest gain over the first profile.
 
+**Modified 10–11 December 2026** (releases `.4` to `.6`). This fork also:
+- reads the mouse on a thread of its own and maps GTA V's PC keys onto GTA VI's buttons (sensitivities per situation, the mouse wheel and side buttons, keys for the driver's seat, wheels steered with the mouse, plane keys, the mouse as the right stick in minigames; see [docs/controls-and-input.md](docs/controls-and-input.md));
+- ships the whole package with a new launcher that updates itself from this repository's releases;
+- builds a second `larp.exe` for every CPU with AVX2 (`x86-64-v3`) next to the Zen 3 one;
+- carries 13 more upstream commits (`.6`, [below](#from-upstream-larp-for-v461-zen3perf6-13-commits)): less CPU work per draw, memory fixes, and a smaller sun-shadow shader;
+- adds a CPU load row to the F9 panel;
+- adds an experiment, `LARP_COPIES_INLINE=1` (off by default), that sends larp's small uploads to the graphics queue so the card doesn't wait for the copy queue.
+
 All of it sits on top of the larp-amd 4.6.1 merge commit (`6b5c936`).
 
 ## Why
@@ -107,6 +115,27 @@ Only commits that apply cleanly to larp-amd 4.6.1 and don't touch the shader tra
 | perf(gpu): deduplicate copyback sources without scratch Vec (#2226) | vanya890 | [3e6c00c0](https://github.com/larpcity/larp/commit/3e6c00c0ac806d8a910014dff6cb6ad297faf969) |
 | perf(gpu): reuse buffer object range scratch (#2338) | vanya890 | [fdb35be7](https://github.com/larpcity/larp/commit/fdb35be7c1f42c9f47eaa3ba692e26111404b129) |
 | perf(gpu): skip submitting untouched empty command lists to ExecuteCommandLists (#1230), ported by hand; `LARP_OPT_SKIP_UNTOUCHED_LISTS=0` turns it off | Logan | [d9645637](https://github.com/larpcity/larp/commit/d964563723d1cf918d080f8afd31179817e9037c) |
+
+### From upstream larp for v4.6.1-zen3perf.6 (13 commits)
+
+Twelve cherry-picked with their authors and a `cherry picked from commit` line; the conflict in f558d4a7 was resolved by hand. The 13th is a port of one file: the sun-shadow replacement shader `191ecaed66eea3b1` from [9e7b1c3c](https://github.com/larpcity/larp/commit/9e7b1c3c) by jstBRA (#5603), a structured rewrite that compiles to 41 KB instead of 173 KB.
+
+| Commit | Author | Upstream |
+|---|---|---|
+| perf(gpu): batch the region checks of a list's table constant fills at its close (#5409) | SnakeD (G. Corrêa) | [ce8bda10](https://github.com/larpcity/larp/commit/ce8bda1018c8f4a6655b108a421006ce4c7499fa) |
+| perf(subrender): zero-lock TLS cache and 64-way sharded fallback for track_cell and shadow_view (#2697) | Bryan Valverde | [c726e095](https://github.com/larpcity/larp/commit/c726e0958fc6d6dce3f3e4c33dbc4ef5f3982edd) |
+| perf(gpu): release the mip lock before reading upload memory (#4448) | o w s | [13d9b4f1](https://github.com/larpcity/larp/commit/13d9b4f15cddf61d6b15223659be3e281bcf361f) |
+| fix(gpu/descriptor): let typed buffer views reach 4 KiB past their last element (#5522) | Ortomanic | [e9ff69c1](https://github.com/larpcity/larp/commit/e9ff69c1e94ce9c42f7ba9d024fb3f8c19b5d1a2) |
+| gpu: find a free dynamic descriptor run that lies across the search start (#5930) | Yahia Kemari | [a06698e2](https://github.com/larpcity/larp/commit/a06698e2f21e19ee8da0e53b73104a71f8c28d03) |
+| gpu: record pending descriptor work while rebuilding table entries (#2891) | 0nezer0 | [f558d4a7](https://github.com/larpcity/larp/commit/f558d4a7da4dfc468f91a119468974fba089b92f) |
+| xmem: count the title's own memory (opt-in `LARP_TITLE_MEMORY=title`) (#1491) | smacket | [de9b9cd8](https://github.com/larpcity/larp/commit/de9b9cd86eb4ed750ab682f4b8d9a572b9120f92) |
+| perf(xmem): join placeholders without splitting an end known to be one (#2392) | Thiago Diogo | [6e5e6785](https://github.com/larpcity/larp/commit/6e5e67854f600d4c2bf67c6790b7f786eb1a04e1) |
+| fix(hle): saturate XMem byte counters instead of wrapping | s3lverd | [7bd9f525](https://github.com/larpcity/larp/commit/7bd9f525aba5062f12c4048152b095471906ae74) |
+| fix(xmem): reject overflowing physical map sizes (#3944) | Assaf112 | [6d3cdb61](https://github.com/larpcity/larp/commit/6d3cdb61c935e9f1eccdbc8753f7309b13c345b8) |
+| perf(xmem): reuse title-memory walk buffers (#3091) | vanya890 | [fda23670](https://github.com/larpcity/larp/commit/fda236700f56448ab413c0d86668033d6125b9f9) |
+| fix(hle/xmem): validate the block header before freeing it (#4929) | Saurabh Bhoir | [39ae98e6](https://github.com/larpcity/larp/commit/39ae98e64debb521dbac7503a7a62957930d3217) |
+
+Upstream's shader-translator fixes from the same range were not taken: they mostly fix NVIDIA and 32-lane cards, and each would make every player rebuild the shader cache.
 
 ## Tuned for the Ryzen 5 5600 (Zen 3)
 
@@ -260,8 +289,8 @@ The first profile counted everything from launch: start-up, loading, the world s
    ```
 
    That build is for AMD Zen 3 or newer only (see [Tuned for the Ryzen 5 5600](#tuned-for-the-ryzen-5-5600-zen-3)). For any other x86-64 CPU, use `cargo build --release -p larp` instead.
-   Or skip steps 1–2: the [releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) have a ready-built `larp.exe` (Zen 3 or newer only).
-3. **Install it:** copy `larp.exe` into the `bin\` folder of a larp-amd 4.6.1 package, keeping a copy of the original. Copy `larp.pdb` too if you want symbols in CPU traces.
+   Or skip all of this: since `.5` the [releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) are the whole package, ready to run, with a `-zen3` build and an `-x86-64-v3` build for every other CPU with AVX2. The launcher in them updates itself from those releases.
+3. **Install it:** copy `larp.exe` into the `bin\` folder of a larp-amd package, keeping a copy of the original. Copy `larp.pdb` too if you want symbols in CPU traces.
 4. **Set the switches:** larp-amd's `launch.ps1` clears `LARP_*` variables before starting, so larp reads its own settings file instead (`apps/larp/src/extra_env.rs`):
    1. Copy the `tools/zen3-perf` folder into the package as `tools-zen3` (next to `bin`).
    2. Rename `extra-env.example.txt` to `extra-env.txt` and edit it: one `LARP_NAME=value` per line, `#` comments.

@@ -1,6 +1,19 @@
 # larp-amd
 
-> **larp-amd-zen3-perf:** this is a fork of larp-amd 4.6.1 with CPU performance changes, tuned and measured on a Ryzen 5 5600 (Zen 3): crowd and traffic density settings, mimalloc, `LARP_SLEEP0`, a Zen 3 build profile, 32 upstream larp performance commits, a profile-guided (PGO) build and a live performance monitor. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+> **larp-amd-zen3-perf** is a fork of larp-amd 4.6.1 with CPU performance changes and PC-style mouse and keyboard, tuned and measured on a Ryzen 5 5600 (Zen 3) with an RX 9070 XT. For what changed, why, measurements and credits, see **[PERF.md](PERF.md)**. All credit for larp and larp-amd goes to their authors, listed below.
+>
+> **[⬇ Download the latest release of this fork](https://github.com/anxity-stack/larp-amd-zen3-perf/releases/latest)** (v4.6.1-zen3perf.6). It's the whole package, in two builds:
+> - **`-zen3`** for Ryzen 5000 desktop and newer;
+> - **`-x86-64-v3`** for every other CPU with AVX2 (Intel 4th generation and newer, older Ryzen).
+>
+> Unpack it into a new folder and start **`larp-launcher.exe`**. The launcher finds newer releases of this fork and installs them, keeping your settings, keys, saves and shader cache.
+>
+> **What this fork adds:**
+> - **Faster:** a profile-guided (PGO) build trained on real play, mimalloc, `LARP_SLEEP0`, and 45 upstream larp performance and stability commits.
+> - **Crowd and traffic density** in the F10 menu: the biggest gain on a CPU-bound PC.
+> - **Mouse and keyboard with GTA V's PC keys:** a raw-input mouse camera, separate sensitivities, wheels you can steer with the mouse, plane keys and hotwiring with the mouse. See [docs/controls-and-input.md](docs/controls-and-input.md).
+> - **F9 performance panel** with a CPU load row (the busiest thread versus the GPU tells you which one is the limit).
+> - **A new launcher** with Play, Graphics, Controls, Problems and Changelog pages, and updates.
 >
 > **Performance review** (Ryzen 5 5600, RX 9070 XT, 32 GB DDR4; 9 December 2026)
 >
@@ -12,10 +25,12 @@
 >
 > - At normal density this build is about **5–10% faster than larp-amd 4.6.1** at the same draw count (mimalloc and `LARP_SLEEP0=switch` did most of that).
 > - Lower density is the biggest gain: the game's own pedestrian and traffic simulation is the largest CPU cost, so streets get emptier but frames get faster and smoother.
-> - **Profile-guided build (PGO):** larp needs about 8.5% less CPU; heavy scenes (10k+ draws) run 5–12% faster, and Leonida Keys at density 0.6 now holds the game's 30 fps cap most of the time (median 33.5 ms, p75 37.3 ms).
-> - **PGO trained on play only** (no loading or menus): heavy scenes of 10–14k draws take 35.8–38.5 ms per frame, against 36–44 ms with the first profile: a modest gain.
-> - Lowering resolution doesn't help on this PC: the CPU, not the GPU, sets the frame rate.
-> - A few sessions on one PC: indicative, not a benchmark. **The ready-built `larp.exe` in [Releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) runs on AMD Zen 3 or newer only.**
+> - **Profile-guided build (PGO):** larp needs about 8.5% less CPU; heavy scenes (10k+ draws) run 5–12% faster.
+> - **v4.6.1-zen3perf.6** (11 December 2026): in busy city scenes (10,000+ draws) 24.7 fps against 23.9, and the slowest 10% of moments at 24.7 fps instead of 19.1.
+> - Where the GPU is at 98–100% in the F9 panel, a faster CPU or lower CPU settings won't help; lower the upscaler mode or resolution instead.
+> - A few sessions on one PC: indicative, not a benchmark.
+>
+> Problems with this fork's builds: [this fork's issues](https://github.com/anxity-stack/larp-amd-zen3-perf/issues). The rest of this page is larp-amd's own README.
 
 larp is a compatibility layer that runs Xbox Series titles natively on Windows, from files you supply. **larp-amd** is a fork of it that runs well on **AMD Radeon** cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel too.
 
