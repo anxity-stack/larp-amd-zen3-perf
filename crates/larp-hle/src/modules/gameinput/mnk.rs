@@ -222,6 +222,11 @@ pub struct MouseSettings {
     pub wheel_pulse_ms: u32,
     /// `MouseRawThread`: read the raw mouse on a thread of its own.
     pub raw_thread: bool,
+    /// `MouseDriveFireTapMs`: driving, the left button (RB, drive-by fire) held
+    /// presses RB in taps this long with as long a pause between, so the title
+    /// never sees RB held (held, it opens a wheel); 0 holds RB as long as the
+    /// button (10 to 200, or 0).
+    pub drive_fire_tap_ms: u32,
     /// `MouseRadialSensitivity`: the weapon wheel's stick per mouse count
     /// (unset: 0.004, the edge 250 counts from the middle).
     pub radial_sensitivity: Option<f32>,
@@ -239,6 +244,7 @@ impl Default for MouseSettings {
             wheel_invert: false,
             wheel_pulse_ms: 50,
             raw_thread: true,
+            drive_fire_tap_ms: 80,
             radial_sensitivity: None,
         }
     }
@@ -288,6 +294,13 @@ impl MouseSettings {
                 .map(|v| self.wheel_pulse_ms = v)
                 .is_some(),
             "mouserawthread" => parse_bool(value).map(|v| self.raw_thread = v).is_some(),
+            "mousedrivefiretapms" => value
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|v| *v == 0 || (10..=200).contains(v))
+                .map(|v| self.drive_fire_tap_ms = v)
+                .is_some(),
             "mouseradialsensitivity" => value
                 .trim()
                 .parse::<f32>()
@@ -928,6 +941,14 @@ static WHEEL_UNITS: AtomicI32 = AtomicI32::new(0);
 static WHEEL_PULSE: Mutex<WheelPulse> = Mutex::new(WheelPulse::new());
 /// The raw mouse is read on its own thread ([`start_raw_thread`]).
 static RAW_THREAD: AtomicBool = AtomicBool::new(false);
+/// Driving: when the left button went down (µs, +1 so 0 is "up").
+static DRIVE_FIRE_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Driving with the left button held `held_us`: whether RB is down now, in taps
+/// of `tap_us` with as long a pause between (`tap_us` 0: held throughout).
+fn drive_fire_down(held_us: u64, tap_us: u64) -> bool {
+    tap_us == 0 || (held_us / tap_us).is_multiple_of(2)
+}
 
 /// Turns wheel notches into presses of `WheelUp` / `WheelDown`, one notch a
 /// press held `pulse` long, then `pulse` let go, so a title that reads the pad
@@ -1013,6 +1034,8 @@ struct WheelStick {
     /// The check is missing it now (counted once a gap).
     missing: bool,
     blips: u32,
+    /// The radio's menu: the stick's flick and until when it is held (µs).
+    flick: (f32, f32, u64),
 }
 
 impl WheelStick {
@@ -1024,6 +1047,7 @@ impl WheelStick {
             seen_us: 0,
             missing: false,
             blips: 0,
+            flick: (0.0, 0.0, 0),
         }
     }
 
@@ -1073,7 +1097,39 @@ impl WheelStick {
             (0.0, 0.0)
         }
     }
+
+    /// The radio's menu (a row of stations; the stick up and down switches
+    /// vehicle, radio and on demand): the mouse flicks the stick, one step a
+    /// [`FLICK_LEN`] of motion, held `pulse` µs then let go `pulse` µs, so a
+    /// title that reads it once a frame takes one step, not one each frame.
+    fn flicked(&mut self, dx: i32, dy: i32, sens: f32, now: u64, pulse: u64) -> (f32, f32) {
+        let (fx, fy, until) = self.flick;
+        if now < until {
+            return (fx, fy);
+        }
+        if until != 0 && now < until + pulse {
+            // The pause after a step: what the mouse did then is no step.
+            (self.x, self.y) = (0.0, 0.0);
+            return (0.0, 0.0);
+        }
+        (self.x, self.y) = (self.x + dx as f32 * sens, self.y - dy as f32 * sens);
+        let (x, y) = (self.x, self.y);
+        let dir = if y.abs() >= FLICK_LEN && y.abs() >= x.abs() {
+            (0.0, y.signum())
+        } else if x.abs() >= FLICK_LEN {
+            (x.signum(), 0.0)
+        } else {
+            return (0.0, 0.0);
+        };
+        (self.x, self.y) = (0.0, 0.0);
+        self.flick = (dir.0, dir.1, now + pulse);
+        dir
+    }
 }
+
+/// The mouse's motion for one flick in the radio's menu (in stick units: 125
+/// counts at the default `MouseRadialSensitivity`).
+const FLICK_LEN: f32 = 0.5;
 
 /// The weapon wheel is open (or the title's check missed it only for a moment):
 /// the mouse is its stick then, not the camera.
@@ -1463,7 +1519,7 @@ pub(crate) fn toggle_capture() {
 }
 
 /// The mouse buttons as the pad, by seat, and the weapon wheel's stick.
-fn mouse_pad(seat: VehicleSeat) -> PadState {
+fn mouse_pad(seat: VehicleSeat, radio: bool) -> PadState {
     let mut pad = PadState::default();
     let shown = mouse_captured() && mousehook::is_radial_wheel_active();
     let wheel = {
@@ -1483,7 +1539,12 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
                 RAW_DX.swap(0, Ordering::AcqRel),
                 RAW_DY.swap(0, Ordering::AcqRel),
             );
-            (pad.right_x, pad.right_y) = w.moved(dx, dy, *WHEEL_SENS);
+            (pad.right_x, pad.right_y) = if radio {
+                let pulse = u64::from(MOUSE.wheel_pulse_ms) * 1_000;
+                w.flicked(dx, dy, *WHEEL_SENS, now_us(), pulse)
+            } else {
+                w.moved(dx, dy, *WHEEL_SENS)
+            };
         }
         WHEEL_OPEN.store(w.open, Ordering::Relaxed);
         w.open
@@ -1501,11 +1562,31 @@ fn mouse_pad(seat: VehicleSeat) -> PadState {
             if rmb {
                 pad.buttons |= LEFT_SHOULDER;
             }
-            if lmb {
-                pad.buttons |= RIGHT_SHOULDER;
+            // Drive-by fire in taps: RB held opens a wheel.
+            let since = if lmb {
+                match DRIVE_FIRE_SINCE.load(Ordering::Relaxed) {
+                    0 => {
+                        let now = now_us() + 1;
+                        DRIVE_FIRE_SINCE.store(now, Ordering::Relaxed);
+                        now
+                    }
+                    t => t,
+                }
+            } else {
+                0
+            };
+            if since != 0 {
+                let held = (now_us() + 1).saturating_sub(since);
+                if drive_fire_down(held, u64::from(MOUSE.drive_fire_tap_ms) * 1_000) {
+                    pad.buttons |= RIGHT_SHOULDER;
+                }
             }
         }
+        if !lmb || wheel {
+            DRIVE_FIRE_SINCE.store(0, Ordering::Relaxed);
+        }
     } else {
+        DRIVE_FIRE_SINCE.store(0, Ordering::Relaxed);
         pad.left_trigger = if rmb { 1.0 } else { 0.0 };
         pad.right_trigger = if lmb { 1.0 } else { 0.0 };
     }
@@ -1539,8 +1620,10 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
                 .map(mouse_key),
         );
     }
-    let k = stand_in_pad(&keys, seat, radial_wheel_open());
-    let m = mouse_pad(seat);
+    let wheel_open = radial_wheel_open();
+    let radio = wheel_open && radio_held(&keys, &BINDINGS, seat == VehicleSeat::Driver);
+    let k = stand_in_pad(&keys, seat, wheel_open);
+    let m = mouse_pad(seat, radio);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     let pad = PadState {
         buttons: k.buttons | m.buttons,
@@ -1801,6 +1884,40 @@ mod tests {
         assert_eq!(pad(&[VK_LEFT, 0xBE]), LEFT | RIGHT_SHOULDER);
         assert!(parse("Wheel.MoveUp = W\n").is_err());
         assert!(parse("Radio.Nothing = W\n").is_err());
+    }
+
+    #[test]
+    fn the_mouse_flicks_the_radio_menu_one_step_at_a_time() {
+        let (sens, pulse) = (DEFAULT_WHEEL_SENS, 50_000);
+        let mut w = WheelStick::new();
+        // Up 100 counts: not yet a step; 30 more: up, held for the pulse.
+        assert_eq!(w.flicked(0, -100, sens, 0, pulse), (0.0, 0.0));
+        assert_eq!(w.flicked(0, -30, sens, 1_000, pulse), (0.0, 1.0));
+        assert_eq!(w.flicked(0, -500, sens, 40_000, pulse), (0.0, 1.0));
+        // Then let go, whatever the mouse does in the pause.
+        assert_eq!(w.flicked(0, -500, sens, 60_000, pulse), (0.0, 0.0));
+        // The motion in the pause made no step; a new flick down does.
+        assert_eq!(w.flicked(0, 0, sens, 110_000, pulse), (0.0, 0.0));
+        assert_eq!(w.flicked(10, 200, sens, 120_000, pulse), (0.0, -1.0));
+        // Sideways, after the pause: right.
+        assert_eq!(w.flicked(200, 20, sens, 230_000, pulse), (1.0, 0.0));
+    }
+
+    #[test]
+    fn drive_by_fire_comes_in_taps() {
+        let tap = 80_000;
+        // Pressed at once, let go after one tap, again after the pause.
+        assert!(drive_fire_down(0, tap));
+        assert!(drive_fire_down(79_999, tap));
+        assert!(!drive_fire_down(80_000, tap));
+        assert!(!drive_fire_down(159_999, tap));
+        assert!(drive_fire_down(160_000, tap));
+        // 0: held as long as the button.
+        assert!(drive_fire_down(5_000_000, 0));
+        let b = parse("MouseDriveFireTapMs = 0\n").unwrap();
+        assert_eq!(b.mouse.drive_fire_tap_ms, 0);
+        assert_eq!(MouseSettings::default().drive_fire_tap_ms, 80);
+        assert!(parse("MouseDriveFireTapMs = 5\n").is_err());
     }
 
     #[test]
