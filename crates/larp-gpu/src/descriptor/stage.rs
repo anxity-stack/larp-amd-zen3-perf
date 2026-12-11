@@ -1154,9 +1154,14 @@ pub(crate) fn prefetch(handle: u64) {
     let Some(r) = super::staged_record(handle) else {
         return;
     };
-    if r.generation >> KIND_SHIFT == 0
-        && let Some(entry) = entry_made(r.i)
-    {
+    // The entry `quick` reads: a table entry's, or for a view of placed
+    // memory (most of a heavy scene's misses) the one its record carries.
+    let entry = match r.generation >> KIND_SHIFT {
+        0 => entry_made(r.i),
+        PLACED | MIP => carried_entry(&r).and_then(|(i, _)| PLACED_TABLE.made(i)),
+        _ => None,
+    };
+    if let Some(entry) = entry {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: a prefetch is a hint: it reads nothing the program sees,
         // and the address is of a live entry.
