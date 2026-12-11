@@ -1711,8 +1711,14 @@ struct Picks<T = crate::shadow::Shadow> {
     slots: crate::host::FastMap<u32, Picked<T>>,
     /// (entry, slot) of the slots whose record names a table entry.
     by_entry: std::collections::BTreeSet<(u32, u32)>,
-    /// The slots of each watched range.
-    by_watch: crate::host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    /// The slots of each watched range, in order of the ranges, so that a
+    /// pass finds the ranges a change meets by looking near it
+    /// ([`Picks::watches_meeting`]) rather than at all of them: sweeping
+    /// every range once a frame was half of `bind`'s own time.
+    by_watch: std::collections::BTreeMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    /// The longest range ever in `by_watch` (never lowered): a range that
+    /// meets `[start, end)` begins at most this far before `start`.
+    watch_reach: u64,
     /// Per host copy that slots' views read (by the copy's address): what
     /// they read of it ([`Span`]). Kept as slots are taken and put: a pass
     /// refreshes each copy over the span its views cover, and working the
@@ -1740,6 +1746,7 @@ impl<T> Default for Picks<T> {
             slots: Default::default(),
             by_entry: Default::default(),
             by_watch: Default::default(),
+            watch_reach: 0,
             spans: Default::default(),
             views: 0,
             published: std::sync::Arc::from([]),
@@ -1876,8 +1883,25 @@ impl<T> Picks<T> {
             }
             self.views += 1;
         }
+        let (start, end) = picked.watch;
+        self.watch_reach = self.watch_reach.max(end.saturating_sub(start));
         self.by_watch.entry(picked.watch).or_default().insert(slot);
         self.slots.insert(slot, picked);
+    }
+
+    /// The slots of every watched range that meets one of `changes` (in
+    /// order and apart, as [`joined`] gives them), as [`meets`] says, each
+    /// once per range it meets. A range `[s, e)` meets `[start, end)` when
+    /// `s < end` and `e > start`; with `e - s <= watch_reach`, such an `s`
+    /// lies in `[start - watch_reach, end)`.
+    fn watches_meeting<'a>(&'a self, changes: &'a [(u64, u64)]) -> impl Iterator<Item = u32> + 'a {
+        changes.iter().flat_map(move |&(start, end)| {
+            let low = start.saturating_sub(self.watch_reach);
+            self.by_watch
+                .range((low, 0)..(end, 0))
+                .filter(move |((_, e), _)| *e > start)
+                .flat_map(|(_, at)| at.iter().copied())
+        })
     }
 
     /// Updates `slot` to `now`, skipping all index/span mutations when nothing
@@ -3810,11 +3834,7 @@ impl State {
                 let released = slots.len();
                 if !changes.is_empty() {
                     let changes = joined(changes);
-                    for (watch, at) in &picks.by_watch {
-                        if meets(&changes, *watch) {
-                            slots.extend(at.iter().copied());
-                        }
-                    }
+                    slots.extend(picks.watches_meeting(&changes));
                 }
                 why[0] = written as u64;
                 why[1] = (released - written) as u64;
@@ -7709,7 +7729,44 @@ mod picks_tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{Picked, Picks, admit_heap_pass_frame};
+    use super::{Picked, Picks, admit_heap_pass_frame, joined, meets};
+
+    /// The ordered look-up finds exactly the slots the sweep over every
+    /// watched range found, across random ranges (nested, empty, touching,
+    /// one long range raising the reach) and their removal.
+    #[test]
+    fn watches_meeting_matches_the_sweep() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let mut picks = Picks::<u32>::default();
+        for round in 0..200u32 {
+            for _ in 0..20 {
+                let slot = next(300) as u32;
+                let start = next(10_000);
+                let len = if next(50) == 0 { next(5_000) } else { next(64) };
+                let now = (next(4) != 0).then(|| Picked { copy: None, watch: (start, start + len), entry: None });
+                picks.update(slot, now);
+            }
+            let changes = joined((0..next(6)).map(|_| { let s = next(10_000); (s, s + next(200)) }).collect());
+            let mut swept: Vec<u32> = picks
+                .by_watch
+                .iter()
+                .filter(|(watch, _)| meets(&changes, **watch))
+                .flat_map(|(_, at)| at.iter().copied())
+                .collect();
+            let mut found: Vec<u32> = picks.watches_meeting(&changes).collect();
+            for v in [&mut swept, &mut found] {
+                v.sort_unstable();
+                v.dedup();
+            }
+            assert_eq!(found, swept, "round {round}, changes {changes:?}");
+        }
+    }
 
     fn snap_sorted(picks: &mut Picks<u32>) -> Vec<(u32, u64, u64)> {
         let mut out: Vec<(u32, u64, u64)> =
