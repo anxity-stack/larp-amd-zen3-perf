@@ -93,6 +93,12 @@ type: the log's `vehicle seat changed` line shows `veh_type`, and if a plane or 
 shows as `seat=Driver`, put its numbers in `LARP_AIRCRAFT_TYPES` (for example
 `LARP_AIRCRAFT_TYPES=1,5,6` in `tools-zen3\extra-env.txt`).
 
+When the camera holds still (the game has not asked larp's camera hook for the mouse for
+200 ms, as in the hotwiring minigame, whose right ring is the right stick), the mouse is the
+right stick, as in the weapon wheel: it moves a point inside the stick's circle, so circling
+the mouse circles the stick. The log says `the camera is still; the mouse is the right stick`
+and `the camera takes the mouse again`. `I` / `J` / `K` / `L` press the right stick too.
+
 GTA VI opens the weapon wheel when X is held. With `TapButtons = X` (and `TapMs`, 30 to
 500, default 100), a key that presses X gives it only a tap that long on foot, however long
 the key is held, so holding the melee key (`X = R`) fights instead of opening the wheel.

@@ -1261,6 +1261,25 @@ impl WheelStick {
     }
 }
 
+/// When the title's camera last asked the look hook for the mouse (µs, +1;
+/// 0: never, as with no hook).
+static LOOK_SEEN_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The camera has not asked for the mouse this long: the title shows
+/// something with the camera held (the hotwiring minigame's two stick rings),
+/// and the mouse is the right stick instead ([`STILL_CAMERA_STICK`]).
+const CAMERA_STILL_US: u64 = 200_000;
+/// The right stick from the mouse while the camera is still, as in the weapon
+/// wheel: a point inside the stick's circle that stays where the mouse left
+/// it, so circling the mouse circles the stick; back to the middle when the
+/// camera asks again.
+static STILL_CAMERA_STICK: Mutex<WheelStick> = Mutex::new(WheelStick::new());
+
+/// Whether the camera is still: the look hook has run (so it is in) and has
+/// not been asked for `CAMERA_STILL_US`.
+fn camera_still(seen_us: u64, now: u64) -> bool {
+    seen_us != 0 && now.saturating_sub(seen_us) >= CAMERA_STILL_US
+}
+
 /// The mouse's motion for one flick in the radio's menu (in stick units: 125
 /// counts at the default `MouseRadialSensitivity`).
 const FLICK_LEN: f32 = 0.5;
@@ -1288,6 +1307,7 @@ pub fn mouse_captured() -> bool {
 /// The mouse's motion since the last call, for the look hook; repeated for
 /// the second camera that asks within 1.5 ms.
 pub fn take_mouse_delta_for_block(block: usize) -> (i32, i32) {
+    LOOK_SEEN_US.store(now_us() + 1, Ordering::Relaxed);
     if !mouse_captured() {
         RAW_DX.store(0, Ordering::Relaxed);
         RAW_DY.store(0, Ordering::Relaxed);
@@ -1787,6 +1807,24 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     };
     let mut k = stand_in_pad(&keys, seat, menu);
     let mut m = mouse_pad(seat, radio);
+    {
+        let mut still = lock(&STILL_CAMERA_STICK);
+        let on = menu == Menu::None
+            && mouse_captured()
+            && native_mouse_enabled()
+            && camera_still(LOOK_SEEN_US.load(Ordering::Relaxed), now_us() + 1);
+        if on {
+            let (dx, dy) = (RAW_DX.swap(0, Ordering::AcqRel), RAW_DY.swap(0, Ordering::AcqRel));
+            if !still.open {
+                *still = WheelStick { open: true, ..WheelStick::new() };
+                tracing::info!("mouse and keyboard: the camera is still; the mouse is the right stick");
+            }
+            (m.right_x, m.right_y) = still.moved(dx, dy, *WHEEL_SENS);
+        } else if still.open {
+            *still = WheelStick::new();
+            tracing::info!("mouse and keyboard: the camera takes the mouse again");
+        }
+    }
     if seat == VehicleSeat::AircraftPilot && MOUSE.aircraft_keys && menu == Menu::None {
         k = aircraft_pad(k, &keys);
         // The mouse buttons are the triggers, which piloting are the throttle.
@@ -2155,6 +2193,20 @@ mod tests {
         assert_eq!(w.pending, WheelPulse::MAX_PENDING - 1);
         w.step(-120, 10_000, pulse);
         assert_eq!(w.pending, -1);
+    }
+
+    #[test]
+    fn the_mouse_is_the_right_stick_while_the_camera_is_still() {
+        // No hook (never asked): never.
+        assert!(!camera_still(0, 10_000_000));
+        // Asked 100 ms ago: the camera has it; 200 ms: still.
+        assert!(!camera_still(1_000_000, 1_100_000));
+        assert!(camera_still(1_000_000, 1_200_000));
+        // The point circles with the mouse and stays on the edge.
+        let mut s = WheelStick::new();
+        assert_eq!(s.moved(300, 0, 0.004), (1.0, 0.0));
+        let (x, y) = s.moved(-250, -250, 0.004);
+        assert!(x.abs() < 0.01 && (y - 1.0).abs() < 0.01, "{x} {y}");
     }
 
     #[test]
