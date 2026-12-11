@@ -24,8 +24,11 @@
 //!   Darner's own default): a key the file binds drives
 //!   only what the file says. `LARP_BINDINGS_ONLY=1`: the file's keys alone.
 //!   In the driver's seat W and S are throttle and brake (RT, LT);
-//! - the weapon wheel: while it is open the mouse pushes the right stick
-//!   toward where it moves (`LARP_WHEEL_SENS`, default 0.008).
+//! - the weapon wheel: while it is open the mouse moves a point inside the
+//!   right stick's circle, as in GTA V on PC: the point stays where the mouse
+//!   left it (no drift back to the middle), the stick points at it once it is
+//!   past a deadzone, and it goes back to the middle when the wheel closes
+//!   (`MouseRadialSensitivity`, `LARP_WHEEL_SENS`, default 0.004 a count).
 //!
 //! As in the PC GTA games, `bindings.ini` also holds the mouse's settings
 //! (all optional; [`MouseSettings`]): `MouseSensitivity` (radians per count),
@@ -67,8 +70,16 @@ use crate::mousehook::{self, VehicleSeat};
 const DEFAULT_MOUSE_SENS: f32 = 0.0015;
 const MIN_MOUSE_SENS: f32 = 0.00005;
 const MAX_MOUSE_SENS: f32 = 0.05;
-const DEFAULT_WHEEL_SENS: f32 = 0.008;
+/// The radial wheel's stick per mouse count: 250 counts from the middle to the
+/// edge (Darner's 0.008, 125 counts, let a hand's tremor turn the stick by a sector).
+const DEFAULT_WHEEL_SENS: f32 = 0.004;
+const MIN_WHEEL_SENS: f32 = 0.0005;
+const MAX_WHEEL_SENS: f32 = 0.1;
 const WHEEL_DEADZONE: f32 = 0.28;
+/// How long the wheel still counts as open after the title's HUD check last saw
+/// it: the check can miss it for a poll or two, which put the stick back in the
+/// middle and let the camera take the mouse in between.
+const WHEEL_GRACE_US: u64 = 150_000;
 /// The key that lets the mouse go and takes it back (F7 to F10 are the layer's own).
 pub(crate) const VK_TOGGLE: u32 = 0x75; // F6
 pub(crate) const VK_SENS_DOWN: u32 = 0xDB; // [
@@ -116,8 +127,9 @@ static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
 static LOOK_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 static WHEEL_SENS: LazyLock<f32> = LazyLock::new(|| {
     var_f32("LARP_WHEEL_SENS")
+        .or(MOUSE.radial_sensitivity)
         .unwrap_or(DEFAULT_WHEEL_SENS)
-        .clamp(0.0005, 0.1)
+        .clamp(MIN_WHEEL_SENS, MAX_WHEEL_SENS)
 });
 
 /// Mouse and keyboard is on (`LARP_MNK=1`, or the F10 menu's switch).
@@ -205,6 +217,9 @@ pub struct MouseSettings {
     pub wheel_pulse_ms: u32,
     /// `MouseRawThread`: read the raw mouse on a thread of its own.
     pub raw_thread: bool,
+    /// `MouseRadialSensitivity`: the weapon wheel's stick per mouse count
+    /// (unset: 0.004, the edge 250 counts from the middle).
+    pub radial_sensitivity: Option<f32>,
 }
 
 impl Default for MouseSettings {
@@ -219,6 +234,7 @@ impl Default for MouseSettings {
             wheel_invert: false,
             wheel_pulse_ms: 50,
             raw_thread: true,
+            radial_sensitivity: None,
         }
     }
 }
@@ -267,6 +283,13 @@ impl MouseSettings {
                 .map(|v| self.wheel_pulse_ms = v)
                 .is_some(),
             "mouserawthread" => parse_bool(value).map(|v| self.raw_thread = v).is_some(),
+            "mouseradialsensitivity" => value
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && (MIN_WHEEL_SENS..=MAX_WHEEL_SENS).contains(v))
+                .map(|v| self.radial_sensitivity = Some(v))
+                .is_some(),
             _ => return None,
         };
         Some(ok)
@@ -816,8 +839,10 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// The block and time of the last delta handed out, and the delta: both of
 /// the title's look cameras may ask within one frame.
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
-/// The weapon wheel's stick, from the mouse, and whether the wheel was open.
-static WHEEL: Mutex<(f32, f32, bool)> = Mutex::new((0.0, 0.0, false));
+/// The weapon wheel's stick, from the mouse.
+static WHEEL: Mutex<WheelStick> = Mutex::new(WheelStick::new());
+/// The weapon wheel is open, as [`WheelStick`] holds it (for the camera hook).
+static WHEEL_OPEN: AtomicBool = AtomicBool::new(false);
 /// The side buttons held, from raw input (bit = virtual key 5, 6).
 static RAW_XBUTTONS: AtomicU32 = AtomicU32::new(0);
 /// The mouse wheel's motion not yet handed to the pad (120 a notch, up positive).
@@ -884,6 +909,99 @@ impl WheelPulse {
         self.held = Some((key, now + pulse));
         Some(key)
     }
+}
+
+/// What [`WheelStick::seen`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WheelChange {
+    Opened,
+    /// Closed, after `blips` polls the title's check missed it while it was open.
+    Closed {
+        blips: u32,
+    },
+    Same,
+}
+
+/// The radial wheel's stick from the mouse, as in GTA V on PC: the mouse moves
+/// a point inside the stick's circle (held on its edge); the point stays where
+/// the mouse left it; past [`WHEEL_DEADZONE`] the stick points at it all the way;
+/// it goes back to the middle when the wheel closes. The wheel stays open
+/// [`WHEEL_GRACE_US`] after the title's check last saw it.
+struct WheelStick {
+    x: f32,
+    y: f32,
+    open: bool,
+    /// When the title's check last saw the wheel (µs).
+    seen_us: u64,
+    /// The check is missing it now (counted once a gap).
+    missing: bool,
+    blips: u32,
+}
+
+impl WheelStick {
+    const fn new() -> Self {
+        WheelStick {
+            x: 0.0,
+            y: 0.0,
+            open: false,
+            seen_us: 0,
+            missing: false,
+            blips: 0,
+        }
+    }
+
+    /// One poll: whether the title shows the wheel now.
+    fn seen(&mut self, shown: bool, now: u64) -> WheelChange {
+        if shown {
+            self.seen_us = now;
+            self.missing = false;
+            if !self.open {
+                *self = WheelStick {
+                    open: true,
+                    seen_us: now,
+                    ..WheelStick::new()
+                };
+                return WheelChange::Opened;
+            }
+            return WheelChange::Same;
+        }
+        if !self.open {
+            return WheelChange::Same;
+        }
+        if now.saturating_sub(self.seen_us) <= WHEEL_GRACE_US {
+            if !self.missing {
+                self.missing = true;
+                self.blips += 1;
+            }
+            return WheelChange::Same;
+        }
+        let blips = self.blips;
+        *self = WheelStick::new();
+        WheelChange::Closed { blips }
+    }
+
+    /// Moves the point by mouse counts (`dy` down positive) and gives the stick
+    /// (up positive): the middle inside the deadzone, else full toward the point.
+    fn moved(&mut self, dx: i32, dy: i32, sens: f32) -> (f32, f32) {
+        let (mut x, mut y) = (self.x + dx as f32 * sens, self.y - dy as f32 * sens);
+        let len = (x * x + y * y).sqrt();
+        if len > 1.0 {
+            (x, y) = (x / len, y / len);
+        }
+        (self.x, self.y) = (x, y);
+        let len = len.min(1.0);
+        if len >= WHEEL_DEADZONE {
+            (x / len, y / len)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
+
+/// The weapon wheel is open (or the title's check missed it only for a moment):
+/// the mouse is its stick then, not the camera.
+pub fn radial_wheel_open() -> bool {
+    WHEEL_OPEN.load(Ordering::Relaxed)
 }
 
 pub fn mouse_captured() -> bool {
@@ -1270,31 +1388,29 @@ pub(crate) fn toggle_capture() {
 /// The mouse buttons as the pad, by seat, and the weapon wheel's stick.
 fn mouse_pad(seat: VehicleSeat) -> PadState {
     let mut pad = PadState::default();
-    let wheel = mouse_captured() && mousehook::is_radial_wheel_active();
-    {
+    let shown = mouse_captured() && mousehook::is_radial_wheel_active();
+    let wheel = {
         let mut w = lock(&WHEEL);
-        if wheel {
+        match w.seen(shown, now_us()) {
+            WheelChange::Opened => tracing::debug!("mouse and keyboard: weapon wheel open"),
+            WheelChange::Closed { blips } => {
+                // What the mouse did on the wheel does not turn the camera.
+                RAW_DX.store(0, Ordering::Relaxed);
+                RAW_DY.store(0, Ordering::Relaxed);
+                tracing::debug!(blips, "mouse and keyboard: weapon wheel closed");
+            }
+            WheelChange::Same => {}
+        }
+        if w.open && mouse_captured() {
             let (dx, dy) = (
                 RAW_DX.swap(0, Ordering::AcqRel),
                 RAW_DY.swap(0, Ordering::AcqRel),
             );
-            let (mut x, mut y) = (w.0 + dx as f32 * *WHEEL_SENS, w.1 - dy as f32 * *WHEEL_SENS);
-            let len = (x * x + y * y).sqrt();
-            if len > 1.0 {
-                (x, y) = (x / len, y / len);
-            }
-            *w = (x, y, true);
-            if len >= WHEEL_DEADZONE {
-                // Pushed all the way toward the sector.
-                (pad.right_x, pad.right_y) = (x / len, y / len);
-            }
-        } else if w.2 {
-            // The wheel closed: what the mouse did on it does not turn the camera.
-            *w = (0.0, 0.0, false);
-            RAW_DX.store(0, Ordering::Relaxed);
-            RAW_DY.store(0, Ordering::Relaxed);
+            (pad.right_x, pad.right_y) = w.moved(dx, dy, *WHEEL_SENS);
         }
-    }
+        WHEEL_OPEN.store(w.open, Ordering::Relaxed);
+        w.open
+    };
     if !mouse_captured() {
         return pad;
     }
@@ -1511,6 +1627,67 @@ mod tests {
         assert_eq!(buttons(VehicleSeat::Driver, true), RIGHT_SHOULDER);
         // `Drive.` takes buttons only.
         assert!(parse("Drive.MoveUp = W\n").is_err());
+    }
+
+    #[test]
+    fn the_radial_wheel_stick_stays_where_the_mouse_left_it() {
+        let sens = DEFAULT_WHEEL_SENS;
+        let mut w = WheelStick::new();
+        assert_eq!(w.seen(true, 0), WheelChange::Opened);
+        // Inside the deadzone: the middle.
+        assert_eq!(w.moved(20, 0, sens), (0.0, 0.0));
+        // Past it: full right, and it stays so with no motion.
+        assert_eq!(w.moved(100, 0, sens), (1.0, 0.0));
+        for t in 1..=50 {
+            assert_eq!(w.seen(true, t * 8_000), WheelChange::Same);
+            assert_eq!(w.moved(0, 0, sens), (1.0, 0.0));
+        }
+        // Up (the mouse's -y) from the right: toward the upper right.
+        let (x, y) = w.moved(0, -300, sens);
+        assert!(
+            x > 0.0 && y > 0.0 && (x * x + y * y - 1.0).abs() < 1e-4,
+            "{x} {y}"
+        );
+        // Held on the edge: a big push up ends up, not beyond.
+        let (x, y) = w.moved(0, -10_000, sens);
+        assert!(x.abs() < 0.05 && (y - 1.0).abs() < 1e-3, "{x} {y}");
+        assert!((w.x * w.x + w.y * w.y).sqrt() <= 1.0 + 1e-5);
+        // A small wobble on the edge turns the stick a few degrees, not a sector.
+        let (x, _) = w.moved(10, 0, sens);
+        assert!(x.atan2(1.0).to_degrees() < 3.0, "{x}");
+    }
+
+    #[test]
+    fn the_radial_wheel_bridges_a_missed_check_and_resets_when_closed() {
+        let sens = DEFAULT_WHEEL_SENS;
+        let mut w = WheelStick::new();
+        assert_eq!(w.seen(false, 0), WheelChange::Same);
+        assert!(!w.open);
+        assert_eq!(w.seen(true, 1_000), WheelChange::Opened);
+        assert_eq!(w.moved(0, 200, sens), (0.0, -1.0));
+        // The check misses it for two polls: still open, the same stick.
+        assert_eq!(w.seen(false, 9_000), WheelChange::Same);
+        assert_eq!(w.seen(false, 17_000), WheelChange::Same);
+        assert!(w.open);
+        assert_eq!(w.moved(0, 0, sens), (0.0, -1.0));
+        assert_eq!(w.seen(true, 25_000), WheelChange::Same);
+        // Closed for good: back to the middle.
+        assert_eq!(w.seen(false, 33_000), WheelChange::Same);
+        assert_eq!(
+            w.seen(false, 33_000 + WHEEL_GRACE_US + 1),
+            WheelChange::Closed { blips: 2 }
+        );
+        assert!(!w.open && w.x == 0.0 && w.y == 0.0);
+        // Opened again: from the middle.
+        assert_eq!(w.seen(true, 400_000), WheelChange::Opened);
+        assert_eq!(w.moved(0, 0, sens), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_radial_sensitivity_is_read_from_the_file() {
+        let b = parse("MouseRadialSensitivity = 0.006\n").expect("read");
+        assert_eq!(b.mouse.radial_sensitivity, Some(0.006));
+        assert!(parse("MouseRadialSensitivity = 5\n").is_err());
     }
 
     #[test]

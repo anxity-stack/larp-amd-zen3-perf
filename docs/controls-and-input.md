@@ -60,6 +60,7 @@ in `logs\play.log`).
 | `MouseInvertY` | `off` | Mouse up looks down. `LARP_MOUSE_INVERT_Y=1` overrides. |
 | `MouseWheelInvert` | `off` | Swap `WheelUp` and `WheelDown`. |
 | `MouseWheelPulseMs` | `50` | How long one wheel notch holds its button, and the pause before the next (10 to 500). Keep it above one frame (33 ms at 30 fps). |
+| `MouseRadialSensitivity` | `0.004` | The weapon wheel's stick per mouse count (0.0005 to 0.1; `LARP_WHEEL_SENS` overrides it). While the wheel is open the mouse moves a point inside the stick's circle, as in GTA V: it stays where you leave it, selects once it is 70 counts from the middle, and goes back to the middle when the wheel closes. Lower it if the selection jumps between sectors, raise it to select with less motion. |
 | `MouseRawThread` | `on` | Read the raw mouse on a thread of its own, so a frame's motion reaches the camera that frame instead of whenever the game's window messages are handled. `off` goes back to the window's messages. |
 
 Bindings can also name `Mouse4`, `Mouse5` (side buttons), `WheelUp` and `WheelDown`, and
