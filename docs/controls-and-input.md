@@ -74,6 +74,58 @@ LB = Tab, Mouse4
 Drive.RB = Space              ; Space presses RB (GTA V's pad handbrake) while driving
 ```
 
+### Compared with GTA V and GTA IV on PC (`darner_mouse = on`)
+
+larp's keys press the Xbox pad, so a GTA V PC key can only be copied where the pad
+button does the same thing in GTA VI. **Same**: larp already matches. **Now default**:
+changed in larp's built-in defaults (used when there is no `bindings.ini`; an existing
+`bindings.ini` wins, so add the line there yourself). **Proposal**: the pad button's
+meaning in GTA VI is not confirmed, so the line is in
+[`bindings.example.ini`](bindings.example.ini), commented out. **No pad equivalent**:
+nothing on the Xbox pad to press.
+
+| Context | Action | GTA V PC (GTA IV PC) | larp default | Status |
+|---|---|---|---|---|
+| On foot | Move | `W` `A` `S` `D` | `W` `A` `S` `D` (left stick) | Same |
+| On foot | Look | Mouse | Mouse (camera, 1:1) | Same |
+| On foot | Sprint | `Left Shift` | `Shift` (A) | Same |
+| On foot | Jump | `Space` | `Space` (X) | Same |
+| On foot | Enter / exit vehicle | `F` | `F` (Y) | Same |
+| On foot | Reload / light melee | `R` | `R` (B) | Same |
+| On foot | Take cover | `Q` | `Q` (RB) | Same |
+| On foot | Weapon wheel (hold) | `Tab` | `Tab` (LB) | Same |
+| On foot | Stealth / crouch | `Left Ctrl` (IV: `C`) | `Ctrl` (LS click) | Same as V |
+| On foot | Look behind | `C` | middle mouse (RS click); `C` fired (RT) | **Now default**: `C` = RS |
+| On foot | Camera view | `V` | `V` (View) | Same |
+| On foot | Phone | `Up` | `Up` (D-pad up) | Same |
+| On foot | Context action / pick up | `E` | `E` (RB, from Darner's table) | Differs: proposal `E` = D-pad right |
+| On foot | Next / previous weapon | Mouse wheel | none | Proposal: wheel = D-pad left/right |
+| On foot | Weapon slots | `1` to `9` | `1` to `4` unbound | No pad equivalent |
+| On foot | Special ability | `Caps Lock` | none | Proposal: `Caps` on both LS and RS (L3+R3 on the pad) |
+| On foot | Character switch (hold) | `Left Alt` | none | Proposal: `Alt` = D-pad down |
+| Aiming | Aim / fire | Right / left mouse | Right / left mouse (LT / RT) | Same |
+| Aiming | Next / previous weapon | Mouse wheel | none | Proposal, as on foot |
+| Driving | Throttle / brake, reverse | `W` / `S` | `W` / `S` (RT / LT) | Same |
+| Driving | Steer | `A` / `D` | `A` / `D` | Same |
+| Driving | Handbrake | `Space` | left mouse (RB); `Space` = X | Proposal: `Drive.RB = Space` |
+| Driving | Horn | `E` | `Ctrl` (LS click) | Proposal: `Drive.LS = E` |
+| Driving | Headlights | `H` | `H` (RS click, Darner's table) | Differs: proposal `Drive.DpadRight = H` |
+| Driving | Next / previous radio station | `.` / `,`, mouse wheel | none | Proposal: `Drive.DpadRight`/`DpadLeft` = `Period`/`Comma`, wheel |
+| Driving | Radio wheel (hold) | `Q` | right mouse (LB) | Differs: proposal `Drive.LB = Q` |
+| Driving | Drive-by / vehicle weapon | Right / left mouse | right mouse = LB, left = RB (Darner) | Differs; left as Darner set it |
+| Driving | Look behind | `C` | `C` (RS) | **Now default** |
+| Driving | Exit vehicle | `F` | `F` (Y) | Same |
+| Aircraft | Throttle up / down | `W` / `S` | `W` / `S` pitch (left stick) | Differs: no aircraft-only bindings yet |
+| Aircraft | Yaw | `A` / `D` | `A` / `D` roll (left stick) | Differs, as above |
+| Aircraft | Pitch / roll | Numpad `8` `5` / `4` `6` | none | Differs, as above |
+| Menus | Pause | `Esc`, `P` | `Esc` (Menu) | **Now default**: `P` = Menu too |
+| Menus | Accept / back | `Enter` / `Backspace`, `Esc` | `Enter` (A) / `Backspace` (B) | Same |
+| Menus | Map | from the pause menu | from the pause menu | Same |
+| Menus | Interaction menu (hold) | `M` | none | Proposal: `M` = View (Back held) |
+
+Aircraft could take the GTA V layout once there is a pilot-only binding section like
+`Drive.`; that is not in this change.
+
 ### Showing PC Key-Cap Button Prompts In-Game
 To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:
 ```powershell

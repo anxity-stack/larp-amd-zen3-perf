@@ -431,7 +431,11 @@ const AXES: [&str; 10] = [
     "LookUp",
 ];
 
-/// Darner's own `bindings.ini`, for when `LARP_MNK_BINDINGS` names none.
+/// The defaults, for when there is no `bindings.ini` (`LARP_MNK_BINDINGS` names none):
+/// Darner's own, with two more keys from GTA V on PC where the pad button does the
+/// same in every GTA: P pauses (Menu), C looks behind (RS; it no longer presses RT
+/// through the stand-in table, the left mouse button fires). See
+/// `docs/controls-and-input.md` for the comparison with GTA V and IV.
 const DEFAULT_BINDINGS: &str = "\
 Sensitivity = 0.135
 MoveUp = W
@@ -447,8 +451,8 @@ Y = F
 LB = Tab
 RB = Q
 LS = Ctrl
-RS = Mouse3
-Menu = Esc
+RS = Mouse3, C
+Menu = Esc, P
 View = V
 DpadUp = Up
 DpadDown = Down
@@ -484,8 +488,9 @@ fn key(name: &str) -> Option<u8> {
             .filter(|v| *v > 0 && *v < 255);
     }
     Some(match name.as_str() {
-        // The mouse buttons are the seat's (see the module); the wheel is not
-        // read. Both are accepted so Darner's file loads as it is.
+        // Mouse1 to Mouse3 are the seat's (see the module) and accepted so
+        // Darner's file loads as it is; Mouse4, Mouse5 and the wheel press what
+        // they are bound to.
         "MOUSE1" => 1,
         "MOUSE2" => 2,
         "MOUSE3" => 4,
@@ -505,6 +510,9 @@ fn key(name: &str) -> Option<u8> {
         "UP" => 38,
         "RIGHT" => 39,
         "DOWN" => 40,
+        "CAPSLOCK" | "CAPS" => 0x14,
+        "COMMA" => 0xBC,
+        "PERIOD" => 0xBE,
         _ => return None,
     })
 }
@@ -1381,6 +1389,38 @@ mod tests {
         let b = parse(DEFAULT_BINDINGS).unwrap();
         assert!(b.buttons.contains(&(0x20, X)));
         assert_eq!(b.axes[5], vec![b'W']);
+    }
+
+    #[test]
+    fn gta_pc_keys_in_the_defaults() {
+        let b = parse(DEFAULT_BINDINGS).unwrap();
+        let c = [KeyState {
+            scan_code: 0x2E,
+            virtual_key: b'C',
+            ..Default::default()
+        }];
+        // C looks behind (RS) and no longer fires (RT).
+        let pad = pad_for(&c, &b, VehicleSeat::None, false);
+        assert_eq!((pad.buttons, pad.right_trigger), (RIGHT_STICK, 0.0));
+        // P pauses.
+        let pad = pad_for(&held(&[b'P']), &b, VehicleSeat::None, false);
+        assert_eq!(pad.buttons, MENU);
+        assert_eq!(key("Comma"), Some(0xBC));
+        assert_eq!(key("period"), Some(0xBE));
+    }
+
+    #[test]
+    fn the_sample_bindings_match_the_defaults_and_every_proposal_reads() {
+        let sample = include_str!("../../../../../docs/bindings.example.ini");
+        let (s, d) = (parse(sample).unwrap(), parse(DEFAULT_BINDINGS).unwrap());
+        assert_eq!((s.buttons, s.axes), (d.buttons, d.axes));
+        // Each commented-out setting and proposal, uncommented, is a binding.
+        let after = sample.split("# --- The mouse").nth(1).unwrap();
+        for line in after.lines().filter_map(|l| l.trim().strip_prefix("# ")) {
+            if line.contains('=') && !line.starts_with("---") {
+                assert!(parse(line).is_ok(), "{line}");
+            }
+        }
     }
 
     #[test]
