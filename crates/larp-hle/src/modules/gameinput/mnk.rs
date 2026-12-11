@@ -40,7 +40,12 @@
 //! the camera as they are. The wheel (`WheelUp`, `WheelDown`) and the side
 //! buttons (`Mouse4`, `Mouse5`) can be bound to buttons; `Drive.<button> = keys`
 //! binds keys for the driver's seat only (`Drive.RB = Space`: Space is RB
-//! while driving, and only that).
+//! while driving, and only that). While a radial wheel is open, `Radio.<button>
+//! = keys` binds keys for the radio's (held open with D-pad left) and
+//! `Wheel.<button> = keys` for the weapon and item wheel's (held with LB); with
+//! no such line, the defaults: on the radio E and the wheel down are RB (next
+//! station), Q and the wheel up LB (previous); on the item wheel E is A (use
+//! the item: a mask), the wheel down RB and up LB.
 //!
 //! The raw mouse is read on a thread of its own (`MouseRawThread = on`, the
 //! default), not by the title's window messages: the title takes those when it
@@ -497,8 +502,32 @@ struct Bindings {
     axes: [Vec<u8>; 10],
     /// `Drive.<button> = keys`: in the driver's seat these keys press their button only.
     drive_buttons: Vec<(u8, u32)>,
+    /// `Wheel.<button> = keys`: while the weapon and item wheel is open these keys
+    /// press their button only (none in the file: [`DEFAULT_WHEEL_BUTTONS`]).
+    wheel_buttons: Option<Vec<(u8, u32)>>,
+    /// `Radio.<button> = keys`: the same while the radio's wheel is open (none in
+    /// the file: [`DEFAULT_RADIO_BUTTONS`]).
+    radio_buttons: Option<Vec<(u8, u32)>>,
     mouse: MouseSettings,
 }
+
+/// While the radio's wheel is open (D-pad left held), with no `Radio.` line in
+/// the file: GTA VI steps through the stations with LB and RB; E and the wheel
+/// down next (RB), Q and the wheel up previous (LB).
+const DEFAULT_RADIO_BUTTONS: [(u8, u32); 4] = [
+    (b'E', RIGHT_SHOULDER),
+    (VK_WHEEL_DOWN, RIGHT_SHOULDER),
+    (b'Q', LEFT_SHOULDER),
+    (VK_WHEEL_UP, LEFT_SHOULDER),
+];
+
+/// While the weapon and item wheel is open, with no `Wheel.` line in the file:
+/// E uses the item pointed at (A: a mask, ...), the wheel steps with the bumpers.
+const DEFAULT_WHEEL_BUTTONS: [(u8, u32); 3] = [
+    (b'E', A),
+    (VK_WHEEL_DOWN, RIGHT_SHOULDER),
+    (VK_WHEEL_UP, LEFT_SHOULDER),
+];
 
 fn key(name: &str) -> Option<u8> {
     let name = name.trim().to_ascii_uppercase();
@@ -578,6 +607,19 @@ fn parse(file: &str) -> Result<Bindings, String> {
         {
             let bit = button(drive.trim()).ok_or_else(err)?;
             b.drive_buttons.extend(keys.into_iter().map(|k| (k, bit)));
+        } else if let Some((list, name)) = [
+            ("Wheel.", &mut b.wheel_buttons),
+            ("Radio.", &mut b.radio_buttons),
+        ]
+        .into_iter()
+        .find_map(|(prefix, list)| {
+            out.get(..prefix.len())
+                .filter(|p| p.eq_ignore_ascii_case(prefix))
+                .map(|_| (list, &out[prefix.len()..]))
+        }) {
+            let bit = button(name.trim()).ok_or_else(err)?;
+            list.get_or_insert_with(Vec::new)
+                .extend(keys.into_iter().map(|k| (k, bit)));
         } else if let Some(bit) = button(out) {
             b.buttons.extend(keys.into_iter().map(|k| (k, bit)));
         } else {
@@ -742,37 +784,72 @@ fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
 /// The keys' pad: the table, and the file's buttons, a key the file binds
 /// driving only that. Driving: W and S are the triggers, Shift and Ctrl
 /// pitch (the table's stick clicks on them are off).
-fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
-    pad_for(keys, &BINDINGS, seat, *BINDINGS_ONLY)
+fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat, wheel_open: bool) -> PadState {
+    pad_for(keys, &BINDINGS, seat, wheel_open, *BINDINGS_ONLY)
 }
 
-/// [`stand_in_pad`] for one set of bindings: in the driver's seat a key a
-/// `Drive.` binding names presses that button and nothing else.
-fn pad_for(keys: &[KeyState], b: &Bindings, seat: VehicleSeat, bindings_only: bool) -> PadState {
+/// [`stand_in_pad`] for one set of bindings: while a radial wheel is open a key
+/// a `Radio.` binding names (the radio's wheel: a key of D-pad left held) or a
+/// `Wheel.` one (the weapon and item wheel), or their defaults, presses that
+/// button and nothing else; else in the driver's seat one a `Drive.` binding names.
+fn pad_for(
+    keys: &[KeyState],
+    b: &Bindings,
+    seat: VehicleSeat,
+    wheel_open: bool,
+    bindings_only: bool,
+) -> PadState {
     let driving = seat == VehicleSeat::Driver;
-    let mut drive = 0;
+    let wheel: &[(u8, u32)] = if wheel_open && radio_held(keys, b, driving) {
+        b.radio_buttons.as_deref().unwrap_or(&DEFAULT_RADIO_BUTTONS)
+    } else if wheel_open {
+        b.wheel_buttons.as_deref().unwrap_or(&DEFAULT_WHEEL_BUTTONS)
+    } else {
+        &[]
+    };
+    let drive: &[(u8, u32)] = if driving { &b.drive_buttons } else { &[] };
+    let bits_of = |list: &[(u8, u32)], k: &KeyState| {
+        list.iter()
+            .filter(|&&(vk, _)| binding_held(vk, k))
+            .fold(0, |all, &(_, bit)| all | bit)
+    };
+    let mut held = 0;
     let mut rest = Vec::with_capacity(keys.len());
     for k in keys {
-        let bits = if driving {
-            b.drive_buttons
-                .iter()
-                .filter(|&&(vk, _)| binding_held(vk, k))
-                .fold(0, |all, &(_, bit)| all | bit)
-        } else {
-            0
+        // The wheel's keys first, then the driver's seat's.
+        let bits = match bits_of(wheel, k) {
+            0 => bits_of(drive, k),
+            bits => bits,
         };
         if bits == 0 {
             rest.push(*k);
         }
-        drive |= bits;
+        held |= bits;
     }
     let mut pad = if bindings_only {
         bound_only_pad(&rest, b, driving)
     } else {
         table_pad(&rest, b, driving)
     };
-    pad.buttons |= drive;
+    pad.buttons |= held;
     pad
+}
+
+/// Whether a key that presses D-pad left is held (the radio's wheel is held open
+/// with it): the file's (and, driving, `Drive.`) bindings, else the Left arrow.
+fn radio_held(keys: &[KeyState], b: &Bindings, driving: bool) -> bool {
+    let drive: &[(u8, u32)] = if driving { &b.drive_buttons } else { &[] };
+    let mut left = b
+        .buttons
+        .iter()
+        .chain(drive)
+        .filter(|&&(_, bit)| bit == LEFT)
+        .map(|&(vk, _)| vk)
+        .peekable();
+    if left.peek().is_none() {
+        return keys.iter().any(|k| k.virtual_key == VK_LEFT);
+    }
+    left.any(|vk| keys.iter().any(|k| binding_held(vk, k)))
 }
 
 /// The table's pad and the file's buttons (see [`stand_in_pad`]).
@@ -1462,7 +1539,7 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
                 .map(mouse_key),
         );
     }
-    let k = stand_in_pad(&keys, seat);
+    let k = stand_in_pad(&keys, seat, radial_wheel_open());
     let m = mouse_pad(seat);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     let pad = PadState {
@@ -1516,10 +1593,10 @@ mod tests {
             ..Default::default()
         }];
         // C looks behind (RS) and no longer fires (RT).
-        let pad = pad_for(&c, &b, VehicleSeat::None, false);
+        let pad = pad_for(&c, &b, VehicleSeat::None, false, false);
         assert_eq!((pad.buttons, pad.right_trigger), (RIGHT_STICK, 0.0));
         // P pauses.
-        let pad = pad_for(&held(&[b'P']), &b, VehicleSeat::None, false);
+        let pad = pad_for(&held(&[b'P']), &b, VehicleSeat::None, false, false);
         assert_eq!(pad.buttons, MENU);
         assert_eq!(key("Comma"), Some(0xBC));
         assert_eq!(key("period"), Some(0xBE));
@@ -1542,7 +1619,7 @@ mod tests {
     #[test]
     fn a_bound_key_drives_only_its_binding() {
         // Space is A in the table and X in the file: X alone.
-        let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None);
+        let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None, false);
         assert_eq!(pad.buttons, X);
     }
 
@@ -1610,9 +1687,9 @@ mod tests {
         let file = "DpadLeft = Left, WheelUp\nDpadRight = Right, WheelDown\nLB = Mouse4\n";
         let b = parse(file).unwrap();
         let keys = held(&[VK_WHEEL_UP, VK_MOUSE4]);
-        let pad = pad_for(&keys, &b, VehicleSeat::None, false);
+        let pad = pad_for(&keys, &b, VehicleSeat::None, false, false);
         assert_eq!(pad.buttons, LEFT | LEFT_SHOULDER);
-        let pad = pad_for(&held(&[VK_WHEEL_DOWN]), &b, VehicleSeat::None, true);
+        let pad = pad_for(&held(&[VK_WHEEL_DOWN]), &b, VehicleSeat::None, false, true);
         assert_eq!(pad.buttons, RIGHT);
     }
 
@@ -1620,7 +1697,7 @@ mod tests {
     fn drive_bindings_hold_only_in_the_drivers_seat() {
         let b = parse(&format!("{DEFAULT_BINDINGS}Drive.RB = Space\n")).unwrap();
         let space = held(&[0x20]);
-        let buttons = |seat, only| pad_for(&space, &b, seat, only).buttons;
+        let buttons = |seat, only| pad_for(&space, &b, seat, false, only).buttons;
         assert_eq!(buttons(VehicleSeat::None, false), X);
         assert_eq!(buttons(VehicleSeat::Passenger, false), X);
         assert_eq!(buttons(VehicleSeat::Driver, false), RIGHT_SHOULDER);
@@ -1691,6 +1768,42 @@ mod tests {
     }
 
     #[test]
+    fn keys_in_an_open_radial_wheel() {
+        let b = parse(&format!("{DEFAULT_BINDINGS}Drive.DpadLeft = Comma\n")).unwrap();
+        let buttons = |vks: &[u8], seat, wheel| pad_for(&held(vks), &b, seat, wheel, false).buttons;
+        const COMMA: u8 = 0xBC;
+        // The radio (D-pad left held, the comma driving): E and the wheel down
+        // are RB only (not Y, not the horn), Q and the wheel up LB.
+        let radio = |vk| buttons(&[COMMA, vk], VehicleSeat::Driver, true);
+        assert_eq!(radio(b'E'), LEFT | RIGHT_SHOULDER);
+        assert_eq!(radio(VK_WHEEL_DOWN), LEFT | RIGHT_SHOULDER);
+        assert_eq!(radio(b'Q'), LEFT | LEFT_SHOULDER);
+        assert_eq!(radio(VK_WHEEL_UP), LEFT | LEFT_SHOULDER);
+        let arrow = buttons(&[VK_LEFT, b'E'], VehicleSeat::None, true);
+        assert_eq!(arrow, LEFT | RIGHT_SHOULDER);
+        // The weapon and item wheel (Tab, LB, held): E uses the item (A), the
+        // wheel steps; Q stays cover's RB.
+        let items = |vk| buttons(&[VK_TAB, vk], VehicleSeat::None, true);
+        assert_eq!(items(b'E'), LEFT_SHOULDER | A);
+        assert_eq!(items(VK_WHEEL_DOWN), LEFT_SHOULDER | RIGHT_SHOULDER);
+        assert_eq!(items(b'Q'), LEFT_SHOULDER | RIGHT_SHOULDER);
+        // Closed: as before (Q is RB, the wheel unbound).
+        assert_eq!(buttons(&[b'Q'], VehicleSeat::None, false), RIGHT_SHOULDER);
+        assert_eq!(buttons(&[VK_WHEEL_DOWN], VehicleSeat::None, false), 0);
+        // The file's own lines replace the defaults.
+        let own = parse(&format!(
+            "{DEFAULT_BINDINGS}Wheel.A = G\nRadio.RB = Period\n"
+        ))
+        .unwrap();
+        let pad = |vks: &[u8]| pad_for(&held(vks), &own, VehicleSeat::None, true, false).buttons;
+        assert_eq!(pad(&[VK_TAB, b'G']), LEFT_SHOULDER | A);
+        assert_eq!(pad(&[VK_TAB, VK_WHEEL_UP]), LEFT_SHOULDER);
+        assert_eq!(pad(&[VK_LEFT, 0xBE]), LEFT | RIGHT_SHOULDER);
+        assert!(parse("Wheel.MoveUp = W\n").is_err());
+        assert!(parse("Radio.Nothing = W\n").is_err());
+    }
+
+    #[test]
     fn wheel_notches_become_separate_presses() {
         let mut w = WheelPulse::new();
         let pulse = 50_000;
@@ -1720,9 +1833,9 @@ mod tests {
             virtual_key: b'W',
             ..Default::default()
         }];
-        let on_foot = stand_in_pad(&w, VehicleSeat::None);
+        let on_foot = stand_in_pad(&w, VehicleSeat::None, false);
         assert_eq!((on_foot.left_y, on_foot.right_trigger), (1.0, 0.0));
-        let driving = stand_in_pad(&w, VehicleSeat::Driver);
+        let driving = stand_in_pad(&w, VehicleSeat::Driver, false);
         assert_eq!((driving.left_y, driving.right_trigger), (0.0, 1.0));
     }
 }

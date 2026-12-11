@@ -65,7 +65,19 @@ in `logs\play.log`).
 
 Bindings can also name `Mouse4`, `Mouse5` (side buttons), `WheelUp` and `WheelDown`, and
 `Drive.<button> = keys` binds keys for the driver's seat only (the key then does nothing else
-while driving). Example, in the style of GTA V on PC:
+while driving).
+
+While a radial wheel is open, two more sets apply (a key in them does nothing else then):
+
+| Wheel | Held open with | Section | Default with no line of that section |
+|---|---|---|---|
+| Radio | D-pad left (in a car: hold `,` or `Left`) | `Radio.<button> = keys` | `E` and wheel down = RB (next station), `Q` and wheel up = LB (previous station) |
+| Weapons and items | LB (`Tab`) | `Wheel.<button> = keys` | `E` = A (use the item: a mask, ...), wheel down = RB, wheel up = LB |
+
+GTA VI steps through the radio's stations with LB and RB. Whether the bumpers also step
+through the weapon wheel's items is not confirmed; `Space` (A) still uses an item too.
+
+Example, in the style of GTA V on PC:
 
 ```ini
 MouseAimScale = 0.75
@@ -111,8 +123,8 @@ nothing on the Xbox pad to press.
 | Driving | Handbrake | `Space` | left mouse (RB); `Space` = X | Proposal: `Drive.RB = Space` |
 | Driving | Horn | `E` | `Ctrl` (LS click) | Proposal: `Drive.LS = E` |
 | Driving | Headlights | `H` | `H` (RS click, Darner's table) | Differs: proposal `Drive.DpadRight = H` |
-| Driving | Next / previous radio station | `.` / `,`, mouse wheel | none | Proposal: `Drive.DpadRight`/`DpadLeft` = `Period`/`Comma`, wheel |
-| Driving | Radio wheel (hold) | `Q` | right mouse (LB) | Differs: proposal `Drive.LB = Q` |
+| Driving | Next / previous radio station | `.` / `,`, mouse wheel | in the radio wheel: `E` / `Q`, mouse wheel (RB / LB) | **Now default** inside the wheel (`Radio.`) |
+| Driving | Radio wheel (hold) | `Q` | D-pad left (`Left`; `,` with `Drive.DpadLeft = Comma`) | Differs: GTA VI opens it with D-pad left |
 | Driving | Drive-by / vehicle weapon | Right / left mouse | right mouse = LB, left = RB (Darner) | Differs; left as Darner set it |
 | Driving | Look behind | `C` | `C` (RS) | **Now default** |
 | Driving | Exit vehicle | `F` | `F` (Y) | Same |
