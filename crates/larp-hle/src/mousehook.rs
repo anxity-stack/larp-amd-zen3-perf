@@ -60,6 +60,35 @@ const VEH_SEAT_COMP_SLOT_OFF: usize = 0x77;
 const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c; // joaat("hud_quick_select"): weapon / equipment / radio wheel
 const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2; // joaat("pause_menu")
 const HUD_SHOP_MENU: u32 = 0x4ce0_2008; // joaat("shop_menu")
+/// The names the phone's HUD component may have (not yet seen in this build:
+/// `LARP_HUD_TRACE=1` logs the components that show and hide).
+const PHONE_NAMES: [&str; 8] = [
+    "hud_phone",
+    "phone",
+    "cellphone",
+    "hud_cellphone",
+    "smartphone",
+    "hud_smartphone",
+    "phone_hud",
+    "hud_mobile_phone",
+];
+
+/// Jenkins' one-at-a-time hash of the lower-case name, as the title names its
+/// HUD components.
+pub(crate) const fn joaat(name: &str) -> u32 {
+    let b = name.as_bytes();
+    let mut h: u32 = 0;
+    let mut i = 0;
+    while i < b.len() {
+        h = h.wrapping_add(b[i].to_ascii_lowercase() as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
 
 /// The image, once the look hook is in (0: not hooked).
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -270,6 +299,79 @@ pub fn is_radial_wheel_active() -> bool {
         }
     }
     false
+}
+
+/// Whether the title shows its phone (a HUD component of one of
+/// [`PHONE_NAMES`]), with no pause menu or radial wheel over it.
+pub fn is_phone_open() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || is_menu_or_paused() {
+        return false;
+    }
+    // SAFETY: `BASE` is set only for the known build; the table is checked.
+    unsafe {
+        let Some((entries, count)) = hud_table(base) else {
+            return false;
+        };
+        if hud_comp_visible(base, entries, count, HUD_QUICK_SELECT) {
+            return false;
+        }
+        PHONE_NAMES
+            .iter()
+            .any(|name| hud_comp_visible(base, entries, count, joaat(name)))
+    }
+}
+
+/// The HUD components shown now, by hash, with whether the standard state
+/// check passed (`LARP_HUD_TRACE=1`: [`trace_hud`]).
+fn hud_shown(base: usize) -> Vec<(u32, bool)> {
+    let mut out = Vec::new();
+    // SAFETY: the table and each component are checked before they are read.
+    unsafe {
+        let Some((entries, count)) = hud_table(base) else {
+            return out;
+        };
+        for i in 0..count {
+            let entry = entries + (i * 16) as u64;
+            let hash = (entry as *const u32).read_unaligned();
+            let comp = ((entry + 8) as *const u64).read_unaligned();
+            if !ptr_ok(comp) {
+                continue;
+            }
+            let vis = ((comp + 0x34) as *const u32).read_unaligned();
+            let state = ((comp + 0x3a) as *const u8).read() == 2
+                && ((comp + 0x38) as *const u16).read_unaligned() == 0;
+            if state && ((vis & 2) != 0 || (vis & 1) == 0) {
+                out.push((hash, hud_comp_visible(base, entries, count, hash)));
+            }
+        }
+    }
+    out
+}
+
+/// With `LARP_HUD_TRACE=1`: logs the HUD components that show and hide
+/// (to find a screen's hash, such as the phone's). Called by each input poll.
+pub fn trace_hud() {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("LARP_HUD_TRACE").is_some_and(|v| v == "1"));
+    static LAST: std::sync::Mutex<Vec<(u32, bool)>> = std::sync::Mutex::new(Vec::new());
+    let base = BASE.load(Ordering::Acquire);
+    if !*ON || base == 0 {
+        return;
+    }
+    let now = hud_shown(base);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    for &(hash, standard) in &now {
+        if !last.iter().any(|&(h, _)| h == hash) {
+            tracing::info!(hash = format_args!("{hash:#010x}"), standard, "HUD: shown");
+        }
+    }
+    for &(hash, _) in last.iter() {
+        if !now.iter().any(|&(h, _)| h == hash) {
+            tracing::info!(hash = format_args!("{hash:#010x}"), "HUD: hidden");
+        }
+    }
+    *last = now;
 }
 
 /// Whether the title is on a pause menu, the map, a front-end or modal
@@ -591,5 +693,17 @@ pub unsafe fn install(base: usize) {
             BASE.store(0, Ordering::Release);
             tracing::warn!(error = %e, "mouse and keyboard: mouse camera hook not placed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joaat_gives_the_titles_hashes() {
+        assert_eq!(joaat("hud_quick_select"), HUD_QUICK_SELECT);
+        assert_eq!(joaat("pause_menu"), HUD_PAUSE_MENU);
+        assert_eq!(joaat("Shop_Menu"), HUD_SHOP_MENU);
     }
 }

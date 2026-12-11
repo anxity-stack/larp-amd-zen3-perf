@@ -521,6 +521,9 @@ struct Bindings {
     /// `Radio.<button> = keys`: the same while the radio's wheel is open (none in
     /// the file: [`DEFAULT_RADIO_BUTTONS`]).
     radio_buttons: Option<Vec<(u8, u32)>>,
+    /// `Phone.<button> = keys`: the same while the phone is open (none in the
+    /// file: [`DEFAULT_PHONE_BUTTONS`]).
+    phone_buttons: Option<Vec<(u8, u32)>>,
     mouse: MouseSettings,
 }
 
@@ -533,6 +536,10 @@ const DEFAULT_RADIO_BUTTONS: [(u8, u32); 4] = [
     (b'Q', LEFT_SHOULDER),
     (VK_WHEEL_UP, LEFT_SHOULDER),
 ];
+
+/// While the phone is open, with no `Phone.` line in the file: the mouse wheel
+/// moves through it as the D-pad does (GTA V on PC scrolls its phone so).
+const DEFAULT_PHONE_BUTTONS: [(u8, u32); 2] = [(VK_WHEEL_UP, UP), (VK_WHEEL_DOWN, DOWN)];
 
 /// While the weapon and item wheel is open, with no `Wheel.` line in the file:
 /// E uses the item pointed at (A: a mask, ...), the wheel steps with the bumpers.
@@ -623,6 +630,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
         } else if let Some((list, name)) = [
             ("Wheel.", &mut b.wheel_buttons),
             ("Radio.", &mut b.radio_buttons),
+            ("Phone.", &mut b.phone_buttons),
         ]
         .into_iter()
         .find_map(|(prefix, list)| {
@@ -797,14 +805,22 @@ fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
 /// The keys' pad: the table, and the file's buttons, a key the file binds
 /// driving only that. Driving: W and S are the triggers, Shift and Ctrl
 /// pitch (the table's stick clicks on them are off).
-fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat, wheel_open: bool) -> PadState {
-    pad_for(keys, &BINDINGS, seat, wheel_open, *BINDINGS_ONLY)
+fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat, menu: Menu) -> PadState {
+    pad_in(keys, &BINDINGS, seat, menu, *BINDINGS_ONLY)
 }
 
-/// [`stand_in_pad`] for one set of bindings: while a radial wheel is open a key
-/// a `Radio.` binding names (the radio's wheel: a key of D-pad left held) or a
-/// `Wheel.` one (the weapon and item wheel), or their defaults, presses that
-/// button and nothing else; else in the driver's seat one a `Drive.` binding names.
+/// What is open over the world, for the keys that apply only there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    None,
+    /// A radial wheel (weapons and items, or the radio's menu).
+    Wheel,
+    /// The phone.
+    Phone,
+}
+
+/// [`pad_in`] with a radial wheel open or nothing.
+#[cfg(test)]
 fn pad_for(
     keys: &[KeyState],
     b: &Bindings,
@@ -812,13 +828,31 @@ fn pad_for(
     wheel_open: bool,
     bindings_only: bool,
 ) -> PadState {
+    let menu = if wheel_open { Menu::Wheel } else { Menu::None };
+    pad_in(keys, b, seat, menu, bindings_only)
+}
+
+/// [`stand_in_pad`] for one set of bindings: while a radial wheel is open a key
+/// a `Radio.` binding names (the radio's wheel: a key of D-pad left held) or a
+/// `Wheel.` one (the weapon and item wheel), or their defaults, presses that
+/// button and nothing else; so does one a `Phone.` binding names (or
+/// [`DEFAULT_PHONE_BUTTONS`]) while the phone is open; else in the driver's
+/// seat one a `Drive.` binding names.
+fn pad_in(
+    keys: &[KeyState],
+    b: &Bindings,
+    seat: VehicleSeat,
+    menu: Menu,
+    bindings_only: bool,
+) -> PadState {
     let driving = seat == VehicleSeat::Driver;
-    let wheel: &[(u8, u32)] = if wheel_open && radio_held(keys, b, driving) {
-        b.radio_buttons.as_deref().unwrap_or(&DEFAULT_RADIO_BUTTONS)
-    } else if wheel_open {
-        b.wheel_buttons.as_deref().unwrap_or(&DEFAULT_WHEEL_BUTTONS)
-    } else {
-        &[]
+    let wheel: &[(u8, u32)] = match menu {
+        Menu::Wheel if radio_held(keys, b, driving) => {
+            b.radio_buttons.as_deref().unwrap_or(&DEFAULT_RADIO_BUTTONS)
+        }
+        Menu::Wheel => b.wheel_buttons.as_deref().unwrap_or(&DEFAULT_WHEEL_BUTTONS),
+        Menu::Phone => b.phone_buttons.as_deref().unwrap_or(&DEFAULT_PHONE_BUTTONS),
+        Menu::None => &[],
     };
     let drive: &[(u8, u32)] = if driving { &b.drive_buttons } else { &[] };
     let bits_of = |list: &[(u8, u32)], k: &KeyState| {
@@ -924,6 +958,11 @@ static CAPTURED: AtomicBool = AtomicBool::new(false);
 static USER_WANTS: AtomicBool = AtomicBool::new(true);
 /// The mouse buttons the window's messages have seen down (bit = virtual key 1, 2, 4).
 static LATCHED: AtomicU32 = AtomicU32::new(0);
+/// When each mouse button last went down (µs, by bit as in [`LATCHED`]): a click
+/// shorter than [`MIN_CLICK_US`] is held that long, so the title sees it.
+static CLICK_DOWN: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+/// The shortest press a mouse click gives the pad (two of the title's frames at 30 fps).
+const MIN_CLICK_US: u64 = 60_000;
 /// Buttons held when the mouse was taken: not given to the title until let go.
 static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 /// The block and time of the last delta handed out, and the delta: both of
@@ -1130,6 +1169,16 @@ impl WheelStick {
 /// The mouse's motion for one flick in the radio's menu (in stick units: 125
 /// counts at the default `MouseRadialSensitivity`).
 const FLICK_LEN: f32 = 0.5;
+
+/// Whether the phone is open: the title's check, logged when it changes.
+fn phone_open() -> bool {
+    static WAS: AtomicBool = AtomicBool::new(false);
+    let open = mousehook::is_phone_open();
+    if WAS.swap(open, Ordering::Relaxed) != open {
+        tracing::info!(open, "mouse and keyboard: phone");
+    }
+    open
+}
 
 /// The weapon wheel is open (or the title's check missed it only for a moment):
 /// the mouse is its stick then, not the camera.
@@ -1493,6 +1542,7 @@ pub(crate) fn on_button(message: u32) -> bool {
     };
     if down {
         LATCHED.fetch_or(bit, Ordering::Relaxed);
+        lock(&CLICK_DOWN)[bit.trailing_zeros() as usize] = now_us() + 1;
     } else {
         LATCHED.fetch_and(!bit, Ordering::Relaxed);
         SWALLOWED.fetch_and(!bit, Ordering::Relaxed);
@@ -1552,37 +1602,47 @@ fn mouse_pad(seat: VehicleSeat, radio: bool) -> PadState {
     if !mouse_captured() {
         return pad;
     }
-    let held = LATCHED.load(Ordering::Relaxed) & !SWALLOWED.load(Ordering::Relaxed);
+    let now = now_us() + 1;
+    let clicked = lock(&CLICK_DOWN)
+        .iter()
+        .enumerate()
+        .filter(|&(_, &t)| t != 0 && now.saturating_sub(t) < MIN_CLICK_US)
+        .fold(0, |all, (i, _)| all | 1 << i);
+    let held = (LATCHED.load(Ordering::Relaxed) | clicked) & !SWALLOWED.load(Ordering::Relaxed);
     let (lmb, rmb, mmb) = (held & 1 << 1 != 0, held & 1 << 2 != 0, held & 1 << 4 != 0);
     if mmb {
         pad.buttons |= RIGHT_STICK;
     }
-    if seat == VehicleSeat::Driver {
-        if !wheel {
-            if rmb {
-                pad.buttons |= LEFT_SHOULDER;
+    if wheel {
+        // In a wheel the buttons are the triggers in every seat: the weapon
+        // wheel steps through a slot's weapons with them (its prompts: LMB, RMB).
+        DRIVE_FIRE_SINCE.store(0, Ordering::Relaxed);
+        pad.left_trigger = if rmb { 1.0 } else { 0.0 };
+        pad.right_trigger = if lmb { 1.0 } else { 0.0 };
+    } else if seat == VehicleSeat::Driver {
+        if rmb {
+            pad.buttons |= LEFT_SHOULDER;
+        }
+        // Drive-by fire in taps: RB held opens a wheel.
+        let since = if lmb {
+            match DRIVE_FIRE_SINCE.load(Ordering::Relaxed) {
+                0 => {
+                    let now = now_us() + 1;
+                    DRIVE_FIRE_SINCE.store(now, Ordering::Relaxed);
+                    now
+                }
+                t => t,
             }
-            // Drive-by fire in taps: RB held opens a wheel.
-            let since = if lmb {
-                match DRIVE_FIRE_SINCE.load(Ordering::Relaxed) {
-                    0 => {
-                        let now = now_us() + 1;
-                        DRIVE_FIRE_SINCE.store(now, Ordering::Relaxed);
-                        now
-                    }
-                    t => t,
-                }
-            } else {
-                0
-            };
-            if since != 0 {
-                let held = (now_us() + 1).saturating_sub(since);
-                if drive_fire_down(held, u64::from(MOUSE.drive_fire_tap_ms) * 1_000) {
-                    pad.buttons |= RIGHT_SHOULDER;
-                }
+        } else {
+            0
+        };
+        if since != 0 {
+            let held = (now_us() + 1).saturating_sub(since);
+            if drive_fire_down(held, u64::from(MOUSE.drive_fire_tap_ms) * 1_000) {
+                pad.buttons |= RIGHT_SHOULDER;
             }
         }
-        if !lmb || wheel {
+        if !lmb {
             DRIVE_FIRE_SINCE.store(0, Ordering::Relaxed);
         }
     } else {
@@ -1622,7 +1682,15 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     }
     let wheel_open = radial_wheel_open();
     let radio = wheel_open && radio_held(&keys, &BINDINGS, seat == VehicleSeat::Driver);
-    let k = stand_in_pad(&keys, seat, wheel_open);
+    mousehook::trace_hud();
+    let menu = if wheel_open {
+        Menu::Wheel
+    } else if mouse_captured() && phone_open() {
+        Menu::Phone
+    } else {
+        Menu::None
+    };
+    let k = stand_in_pad(&keys, seat, menu);
     let m = mouse_pad(seat, radio);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
     let pad = PadState {
@@ -1702,7 +1770,7 @@ mod tests {
     #[test]
     fn a_bound_key_drives_only_its_binding() {
         // Space is A in the table and X in the file: X alone.
-        let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None, false);
+        let pad = stand_in_pad(&held(&[0x20]), VehicleSeat::None, Menu::None);
         assert_eq!(pad.buttons, X);
     }
 
@@ -1904,6 +1972,21 @@ mod tests {
     }
 
     #[test]
+    fn the_mouse_wheel_moves_through_the_phone() {
+        let b = parse(DEFAULT_BINDINGS).unwrap();
+        let pad = |vk, menu| pad_in(&held(&[vk]), &b, VehicleSeat::None, menu, false).buttons;
+        assert_eq!(pad(VK_WHEEL_UP, Menu::Phone), UP);
+        assert_eq!(pad(VK_WHEEL_DOWN, Menu::Phone), DOWN);
+        assert_eq!(pad(VK_WHEEL_UP, Menu::None), 0);
+        // The arrows stay the D-pad.
+        assert_eq!(pad(VK_UP, Menu::Phone), UP);
+        let own = parse(&format!("{DEFAULT_BINDINGS}Phone.A = Mouse4\n")).unwrap();
+        let mouse4 = held(&[VK_MOUSE4]);
+        let pad = pad_in(&mouse4, &own, VehicleSeat::None, Menu::Phone, false);
+        assert_eq!(pad.buttons, A);
+    }
+
+    #[test]
     fn drive_by_fire_comes_in_taps() {
         let tap = 80_000;
         // Pressed at once, let go after one tap, again after the pause.
@@ -1950,9 +2033,9 @@ mod tests {
             virtual_key: b'W',
             ..Default::default()
         }];
-        let on_foot = stand_in_pad(&w, VehicleSeat::None, false);
+        let on_foot = stand_in_pad(&w, VehicleSeat::None, Menu::None);
         assert_eq!((on_foot.left_y, on_foot.right_trigger), (1.0, 0.0));
-        let driving = stand_in_pad(&w, VehicleSeat::Driver, false);
+        let driving = stand_in_pad(&w, VehicleSeat::Driver, Menu::None);
         assert_eq!((driving.left_y, driving.right_trigger), (0.0, 1.0));
     }
 }

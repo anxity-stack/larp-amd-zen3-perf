@@ -79,7 +79,18 @@ GTA VI steps through the radio's stations with LB and RB. The radio menu is a ro
 not a wheel: there the mouse flicks the right stick, one step for each 125 counts of motion
 (at the default `MouseRadialSensitivity`), held for `MouseWheelPulseMs` and then let go. A
 flick up or down switches Vehicle, Radio and On Demand; a flick sideways steps a station.
-`Space` (A) turns the radio off. Whether the bumpers also step
+`Space` (A) turns the radio off.
+
+In any wheel, left and right mouse are RT and LT in every seat (the weapon wheel steps
+through a slot's weapons with them, as its LMB / RMB prompts show), and every click is held
+at least 60 ms so the game sees it.
+
+While the phone is open, `Phone.<button> = keys` binds keys there; with no such line, the
+mouse wheel moves through it as the D-pad does (wheel up = D-pad up, down = D-pad down).
+The phone is recognised by guessed names of its HUD component: if larp's log never says
+`mouse and keyboard: phone open=true`, start once with `LARP_HUD_TRACE=1` (for example in
+`tools-zen3\extra-env.txt`); the log then names each HUD component that shows or hides
+(`HUD: shown hash=...`), which is how the phone's and the map's are found. Whether the bumpers also step
 through the weapon wheel's items is not confirmed; `Space` (A) still uses an item too.
 
 Example, in the style of GTA V on PC:
