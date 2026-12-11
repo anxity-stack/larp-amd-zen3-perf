@@ -136,7 +136,9 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     }
     let _ = std::panic::catch_unwind(|| {
         let base = BASE.load(Ordering::Relaxed);
-        let sens = mnk::mouse_sensitivity();
+        // On foot, aiming, in a vehicle: `bindings.ini`'s `Mouse*Scale`.
+        let sens = mnk::mouse_sensitivity() * mnk::mouse_look_scale();
+        let invert_x = mnk::mouse_invert_x();
         let invert_y = mnk::mouse_invert_y();
         // SAFETY: `block` is the live `LookInputBlock` whose callee just
         // filled `+0x00..+0x38`; `base + ENGINE_TIME_MS` lies inside mapped `.data`.
@@ -161,7 +163,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
             };
             // Z up, right handed: the mouse right (+dx) turns clockwise
             // (-heading), the mouse up (-dy) raises the pitch.
-            let dh = -(dx as f32) * sens * sx;
+            let dh = if invert_x { dx as f32 } else { -(dx as f32) } * sens * sx;
             let dp = if invert_y { dy as f32 } else { -(dy as f32) } * sens * sy;
             let heading_ptr = (block as *mut u8).cast::<f32>();
             let pitch_ptr = (block as *mut u8).add(0x04).cast::<f32>();

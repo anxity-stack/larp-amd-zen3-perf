@@ -41,6 +41,39 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
 2. Edit any key or sensitivity value and restart the game.
 
+### Native mouse camera (`darner_mouse = on`): settings in `bindings.ini`
+
+With `darner_mouse = on` (`options.ini`, the F10 menu, or `LARP_MNK=1`) the mouse turns the
+game's camera directly, as the PC GTA games do: Windows raw input counts times a
+sensitivity, with no stick emulation, no deadzone, no acceleration and no smoothing.
+Keys and these settings come from `bindings.ini` beside `series-x.cmd` (read at the start).
+Every line is optional; a wrong value makes the whole file fall back to the defaults (logged
+in `logs\play.log`).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MouseSensitivity` | `0.0015` | Radians the camera turns per mouse count (times the game's own zoom scale when zoomed in). `[` and `]` change it by 15% while playing; the log prints the new value to copy here. `LARP_MOUSE_SENS` overrides. |
+| `MouseAimScale` | `1.0` | Times the sensitivity while aiming (right mouse / LT held) on foot or as a passenger (0.05 to 10). |
+| `MouseVehicleScale` | `1.0` | Times the sensitivity in a car's driver or passenger seat. |
+| `MouseAircraftScale` | `1.0` | Times the sensitivity piloting a helicopter or plane. |
+| `MouseInvertX` | `off` | Mouse right turns the camera left. |
+| `MouseInvertY` | `off` | Mouse up looks down. `LARP_MOUSE_INVERT_Y=1` overrides. |
+| `MouseWheelInvert` | `off` | Swap `WheelUp` and `WheelDown`. |
+| `MouseWheelPulseMs` | `50` | How long one wheel notch holds its button, and the pause before the next (10 to 500). Keep it above one frame (33 ms at 30 fps). |
+| `MouseRawThread` | `on` | Read the raw mouse on a thread of its own, so a frame's motion reaches the camera that frame instead of whenever the game's window messages are handled. `off` goes back to the window's messages. |
+
+Bindings can also name `Mouse4`, `Mouse5` (side buttons), `WheelUp` and `WheelDown`, and
+`Drive.<button> = keys` binds keys for the driver's seat only (the key then does nothing else
+while driving). Example, in the style of GTA V on PC:
+
+```ini
+MouseAimScale = 0.75
+DpadLeft = Left, WheelUp      ; wheel cycles like the d-pad
+DpadRight = Right, WheelDown
+LB = Tab, Mouse4
+Drive.RB = Space              ; Space presses RB (GTA V's pad handbrake) while driving
+```
+
 ### Showing PC Key-Cap Button Prompts In-Game
 To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:
 ```powershell

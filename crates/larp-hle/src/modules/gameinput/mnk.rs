@@ -27,10 +27,27 @@
 //! - the weapon wheel: while it is open the mouse pushes the right stick
 //!   toward where it moves (`LARP_WHEEL_SENS`, default 0.008).
 //!
+//! As in the PC GTA games, `bindings.ini` also holds the mouse's settings
+//! (all optional; [`MouseSettings`]): `MouseSensitivity` (radians per count),
+//! `MouseAimScale`, `MouseVehicleScale` and `MouseAircraftScale` (times the
+//! sensitivity while aiming on foot or as a passenger, in a car's driver or
+//! passenger seat, piloting an aircraft), `MouseInvertX`, `MouseInvertY`,
+//! `MouseWheelInvert`, `MouseWheelPulseMs` and `MouseRawThread`. No
+//! acceleration and no smoothing: the counts Windows' raw input reports turn
+//! the camera as they are. The wheel (`WheelUp`, `WheelDown`) and the side
+//! buttons (`Mouse4`, `Mouse5`) can be bound to buttons; `Drive.<button> = keys`
+//! binds keys for the driver's seat only (`Drive.RB = Space`: Space is RB
+//! while driving, and only that).
+//!
+//! The raw mouse is read on a thread of its own (`MouseRawThread = on`, the
+//! default), not by the title's window messages: the title takes those when it
+//! gets to them, once a frame, so the motion of a frame could reach the camera a
+//! frame late, or two frames' motion at once.
+//!
 //! Left out from Darner: the world map's mouse cursor and drag, mouse hover
-//! and clicks in the title's menus, mouse wheel bindings, the vehicle camera
-//! auto-center bypass and the F1 settings rows. The keyboard keeps pressing
-//! the pad when a host pad is in use as well.
+//! and clicks in the title's menus, the vehicle camera auto-center bypass and
+//! the F1 settings rows. The keyboard keeps pressing the pad when a host pad
+//! is in use as well.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -74,14 +91,29 @@ static ON: LazyLock<std::sync::atomic::AtomicBool> =
     LazyLock::new(|| std::sync::atomic::AtomicBool::new(var_is("LARP_MNK", "1")));
 /// The mouse may turn the camera while mouse and keyboard is on (`LARP_NATIVE_MOUSE=0` never).
 static NATIVE_MOUSE_ALLOWED: LazyLock<bool> = LazyLock::new(|| !var_is("LARP_NATIVE_MOUSE", "0"));
-static MOUSE_INVERT_Y: LazyLock<bool> = LazyLock::new(|| var_is("LARP_MOUSE_INVERT_Y", "1"));
 static BINDINGS_ONLY: LazyLock<bool> = LazyLock::new(|| var_is("LARP_BINDINGS_ONLY", "1"));
+/// The mouse's settings: `bindings.ini`'s, `LARP_MOUSE_SENS` and `LARP_MOUSE_INVERT_Y` over them.
+static MOUSE: LazyLock<MouseSettings> = LazyLock::new(|| {
+    let mut s = BINDINGS.mouse;
+    if let Some(sens) = var_f32("LARP_MOUSE_SENS") {
+        s.sensitivity = Some(sens);
+    }
+    if let Some(v) = std::env::var_os("LARP_MOUSE_INVERT_Y") {
+        s.invert_y = v == "1";
+    }
+    tracing::info!(?s, "mouse and keyboard: mouse settings");
+    s
+});
 static MOUSE_SENS_BITS: LazyLock<AtomicU32> = LazyLock::new(|| {
-    let sens = var_f32("LARP_MOUSE_SENS")
+    let sens = MOUSE
+        .sensitivity
         .unwrap_or(DEFAULT_MOUSE_SENS)
         .clamp(MIN_MOUSE_SENS, MAX_MOUSE_SENS);
     AtomicU32::new(sens.to_bits())
 });
+/// The sensitivity's factor for what the player does now (on foot, aiming, in a
+/// vehicle), set by each input poll ([`pad`]).
+static LOOK_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 static WHEEL_SENS: LazyLock<f32> = LazyLock::new(|| {
     var_f32("LARP_WHEEL_SENS")
         .unwrap_or(DEFAULT_WHEEL_SENS)
@@ -122,7 +154,17 @@ pub fn mouse_sensitivity() -> f32 {
 }
 
 pub fn mouse_invert_y() -> bool {
-    *MOUSE_INVERT_Y
+    MOUSE.invert_y
+}
+
+pub fn mouse_invert_x() -> bool {
+    MOUSE.invert_x
+}
+
+/// The sensitivity's factor for now: `MouseAimScale`, `MouseVehicleScale`,
+/// `MouseAircraftScale` or 1 on foot.
+pub fn mouse_look_scale() -> f32 {
+    f32::from_bits(LOOK_SCALE_BITS.load(Ordering::Relaxed))
 }
 
 /// Sensitivity times `factor` (`[`, `]`), within its bounds; logged.
@@ -131,9 +173,117 @@ pub fn adjust_mouse_sensitivity(factor: f32) -> f32 {
     MOUSE_SENS_BITS.store(next.to_bits(), Ordering::Relaxed);
     tracing::info!(
         sensitivity = format_args!("{next:.5}"),
-        "mouse and keyboard: mouse sensitivity (LARP_MOUSE_SENS) now"
+        "mouse and keyboard: mouse sensitivity now (to keep it: MouseSensitivity in bindings.ini)"
     );
     next
+}
+
+// ---------------------------------------------------------------------------
+// The mouse's settings (`bindings.ini`).
+// ---------------------------------------------------------------------------
+
+/// The mouse's settings from `bindings.ini` (each line optional).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MouseSettings {
+    /// `MouseSensitivity`: radians the camera turns per mouse count, times the
+    /// title's own zoom scale (unset: 0.0015).
+    pub sensitivity: Option<f32>,
+    /// `MouseAimScale`: times the sensitivity while aiming (LT) on foot or as a passenger.
+    pub aim_scale: f32,
+    /// `MouseVehicleScale`: times the sensitivity in a car's driver or passenger seat.
+    pub vehicle_scale: f32,
+    /// `MouseAircraftScale`: times the sensitivity piloting a helicopter or plane.
+    pub aircraft_scale: f32,
+    /// `MouseInvertX`: the mouse right turns the camera left.
+    pub invert_x: bool,
+    /// `MouseInvertY`: the mouse up turns the camera down.
+    pub invert_y: bool,
+    /// `MouseWheelInvert`: wheel up is `WheelDown` and down `WheelUp`.
+    pub wheel_invert: bool,
+    /// `MouseWheelPulseMs`: how long a wheel notch holds its button, and the
+    /// pause before the next one (at 30 fps a frame lasts 33 ms).
+    pub wheel_pulse_ms: u32,
+    /// `MouseRawThread`: read the raw mouse on a thread of its own.
+    pub raw_thread: bool,
+}
+
+impl Default for MouseSettings {
+    fn default() -> Self {
+        MouseSettings {
+            sensitivity: None,
+            aim_scale: 1.0,
+            vehicle_scale: 1.0,
+            aircraft_scale: 1.0,
+            invert_x: false,
+            invert_y: false,
+            wheel_invert: false,
+            wheel_pulse_ms: 50,
+            raw_thread: true,
+        }
+    }
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_scale(v: &str) -> Option<f32> {
+    v.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && (0.05..=10.0).contains(v))
+}
+
+impl MouseSettings {
+    /// Takes `name = value` when `name` is one of the settings: `None` for
+    /// another name, `Some(false)` for a value it does not take.
+    fn set(&mut self, name: &str, value: &str) -> Option<bool> {
+        let n = name.to_ascii_lowercase();
+        let ok = match n.as_str() {
+            "mousesensitivity" => value
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && (MIN_MOUSE_SENS..=MAX_MOUSE_SENS).contains(v))
+                .map(|v| self.sensitivity = Some(v))
+                .is_some(),
+            "mouseaimscale" => parse_scale(value).map(|v| self.aim_scale = v).is_some(),
+            "mousevehiclescale" => parse_scale(value).map(|v| self.vehicle_scale = v).is_some(),
+            "mouseaircraftscale" => parse_scale(value)
+                .map(|v| self.aircraft_scale = v)
+                .is_some(),
+            "mouseinvertx" => parse_bool(value).map(|v| self.invert_x = v).is_some(),
+            "mouseinverty" => parse_bool(value).map(|v| self.invert_y = v).is_some(),
+            "mousewheelinvert" => parse_bool(value).map(|v| self.wheel_invert = v).is_some(),
+            "mousewheelpulsems" => value
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|v| (10..=500).contains(v))
+                .map(|v| self.wheel_pulse_ms = v)
+                .is_some(),
+            "mouserawthread" => parse_bool(value).map(|v| self.raw_thread = v).is_some(),
+            _ => return None,
+        };
+        Some(ok)
+    }
+
+    /// The sensitivity's factor in `seat`, aiming or not.
+    fn look_scale(&self, seat: VehicleSeat, aiming: bool) -> f32 {
+        match seat {
+            // Driving, LT is the brake: never aiming.
+            VehicleSeat::Driver => self.vehicle_scale,
+            VehicleSeat::AircraftPilot => self.aircraft_scale,
+            VehicleSeat::Passenger if aiming => self.aim_scale,
+            VehicleSeat::Passenger => self.vehicle_scale,
+            VehicleSeat::None if aiming => self.aim_scale,
+            VehicleSeat::None => 1.0,
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -306,9 +456,21 @@ DpadLeft = Left
 DpadRight = Right
 ";
 
+/// The keys the mouse's side buttons and wheel stand for in bindings (`Mouse4`,
+/// `Mouse5`, `WheelUp`, `WheelDown`): the side buttons' virtual keys, the wheel's
+/// two unassigned ones.
+const VK_MOUSE4: u8 = 0x05;
+const VK_MOUSE5: u8 = 0x06;
+const VK_WHEEL_UP: u8 = 0x0E;
+const VK_WHEEL_DOWN: u8 = 0x0F;
+
+#[derive(Default)]
 struct Bindings {
     buttons: Vec<(u8, u32)>,
     axes: [Vec<u8>; 10],
+    /// `Drive.<button> = keys`: in the driver's seat these keys press their button only.
+    drive_buttons: Vec<(u8, u32)>,
+    mouse: MouseSettings,
 }
 
 fn key(name: &str) -> Option<u8> {
@@ -348,15 +510,12 @@ fn key(name: &str) -> Option<u8> {
 }
 
 fn parse(file: &str) -> Result<Bindings, String> {
-    let mut b = Bindings {
-        buttons: Vec::new(),
-        axes: Default::default(),
-    };
+    let mut b = Bindings::default();
     // A byte-order mark (Notepad, PowerShell 5's `Set-Content -Encoding utf8`) is no binding.
     let file = file.strip_prefix('\u{feff}').unwrap_or(file);
     for (i, line) in file.lines().enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
+        let line = line.split(['#', ';']).next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('[') {
             continue;
         }
         let err = || format!("line {}: {}", i + 1, line);
@@ -366,15 +525,30 @@ fn parse(file: &str) -> Result<Bindings, String> {
         if out.eq_ignore_ascii_case("Sensitivity") {
             continue;
         }
+        match b.mouse.set(out, input) {
+            Some(true) => continue,
+            Some(false) => return Err(err()),
+            None => {}
+        }
         let keys = input
             .split(',')
             .map(|k| key(k).ok_or_else(err))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some((_, bit)) = BUTTON_NAMES
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(out))
+        let button = |name: &str| {
+            BUTTON_NAMES
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, bit)| *bit)
+        };
+        if let Some(drive) = out
+            .get(..6)
+            .filter(|p| p.eq_ignore_ascii_case("Drive."))
+            .map(|_| &out[6..])
         {
-            b.buttons.extend(keys.into_iter().map(|k| (k, *bit)));
+            let bit = button(drive.trim()).ok_or_else(err)?;
+            b.drive_buttons.extend(keys.into_iter().map(|k| (k, bit)));
+        } else if let Some(bit) = button(out) {
+            b.buttons.extend(keys.into_iter().map(|k| (k, bit)));
         } else {
             let index = AXES
                 .iter()
@@ -423,10 +597,7 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
                 error = e,
                 "mouse and keyboard: a binding is wrong, Darner's defaults used"
             );
-            parse(DEFAULT_BINDINGS).unwrap_or(Bindings {
-                buttons: Vec::new(),
-                axes: Default::default(),
-            })
+            parse(DEFAULT_BINDINGS).unwrap_or_default()
         }
     }
 });
@@ -541,11 +712,40 @@ fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
 /// driving only that. Driving: W and S are the triggers, Shift and Ctrl
 /// pitch (the table's stick clicks on them are off).
 fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
-    let b = &*BINDINGS;
+    pad_for(keys, &BINDINGS, seat, *BINDINGS_ONLY)
+}
+
+/// [`stand_in_pad`] for one set of bindings: in the driver's seat a key a
+/// `Drive.` binding names presses that button and nothing else.
+fn pad_for(keys: &[KeyState], b: &Bindings, seat: VehicleSeat, bindings_only: bool) -> PadState {
     let driving = seat == VehicleSeat::Driver;
-    if *BINDINGS_ONLY {
-        return bound_only_pad(keys, b, driving);
+    let mut drive = 0;
+    let mut rest = Vec::with_capacity(keys.len());
+    for k in keys {
+        let bits = if driving {
+            b.drive_buttons
+                .iter()
+                .filter(|&&(vk, _)| binding_held(vk, k))
+                .fold(0, |all, &(_, bit)| all | bit)
+        } else {
+            0
+        };
+        if bits == 0 {
+            rest.push(*k);
+        }
+        drive |= bits;
     }
+    let mut pad = if bindings_only {
+        bound_only_pad(&rest, b, driving)
+    } else {
+        table_pad(&rest, b, driving)
+    };
+    pad.buttons |= drive;
+    pad
+}
+
+/// The table's pad and the file's buttons (see [`stand_in_pad`]).
+fn table_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
     let on_key = |vk: u8| -> f32 {
         if keys.iter().any(|k| pad_key(k) == vk) {
             1.0
@@ -610,6 +810,73 @@ static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
 /// The weapon wheel's stick, from the mouse, and whether the wheel was open.
 static WHEEL: Mutex<(f32, f32, bool)> = Mutex::new((0.0, 0.0, false));
+/// The side buttons held, from raw input (bit = virtual key 5, 6).
+static RAW_XBUTTONS: AtomicU32 = AtomicU32::new(0);
+/// The mouse wheel's motion not yet handed to the pad (120 a notch, up positive).
+static WHEEL_UNITS: AtomicI32 = AtomicI32::new(0);
+/// The wheel's notches turned into button presses.
+static WHEEL_PULSE: Mutex<WheelPulse> = Mutex::new(WheelPulse::new());
+/// The raw mouse is read on its own thread ([`start_raw_thread`]).
+static RAW_THREAD: AtomicBool = AtomicBool::new(false);
+
+/// Turns wheel notches into presses of `WheelUp` / `WheelDown`, one notch a
+/// press held `pulse` long, then `pulse` let go, so a title that reads the pad
+/// once a frame sees each.
+struct WheelPulse {
+    /// Units short of a notch (smooth-scrolling wheels send less than 120).
+    remainder: i32,
+    /// Notches still to press: up positive.
+    pending: i32,
+    /// The key held and until when (µs).
+    held: Option<(u8, u64)>,
+    /// No press before this (µs).
+    gap_until: u64,
+}
+
+impl WheelPulse {
+    const MAX_PENDING: i32 = 3;
+
+    const fn new() -> Self {
+        WheelPulse {
+            remainder: 0,
+            pending: 0,
+            held: None,
+            gap_until: 0,
+        }
+    }
+
+    /// Takes `units` more of the wheel's motion; the wheel's key held at `now`.
+    fn step(&mut self, units: i32, now: u64, pulse: u64) -> Option<u8> {
+        self.remainder += units;
+        let notches = self.remainder / 120;
+        self.remainder -= notches * 120;
+        if notches != 0 {
+            // Turning back drops the notches still to press the other way.
+            if self.pending.signum() == -notches.signum() {
+                self.pending = 0;
+            }
+            self.pending = (self.pending + notches).clamp(-Self::MAX_PENDING, Self::MAX_PENDING);
+        }
+        if let Some((key, until)) = self.held {
+            if now < until {
+                return Some(key);
+            }
+            self.held = None;
+            self.gap_until = now + pulse;
+        }
+        if now < self.gap_until || self.pending == 0 {
+            return None;
+        }
+        let key = if self.pending > 0 {
+            VK_WHEEL_UP
+        } else {
+            VK_WHEEL_DOWN
+        };
+        self.pending -= self.pending.signum();
+        self.held = Some((key, now + pulse));
+        Some(key)
+    }
+}
 
 pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
@@ -635,7 +902,124 @@ pub fn take_mouse_delta_for_block(block: usize) -> (i32, i32) {
     (dx, dy)
 }
 
-/// Asks for raw mouse input on the title's window (its own thread).
+/// Whether the raw mouse is read on a thread of its own: then the title's window
+/// gets no `WM_INPUT` (the old mouse, `super::mouse`, takes its motion from here).
+pub(crate) fn raw_thread_active() -> bool {
+    RAW_THREAD.load(Ordering::Acquire)
+}
+
+/// The raw mouse thread's window procedure.
+unsafe extern "system" fn raw_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    if message == wm::WM_INPUT {
+        on_raw_input(lparam);
+    }
+    // SAFETY: the default for every message; for `WM_INPUT` it frees the input.
+    unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+/// Reads the raw mouse on a thread of its own, with a message-only window as
+/// the target (raw input is the process's: the title's window gets none then).
+/// The motion is then counted as it comes, not when the title's thread gets
+/// to its window messages, once a frame. True when it runs.
+fn start_raw_thread() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    };
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return raw_thread_active();
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let spawned = std::thread::Builder::new()
+        .name("larp: raw mouse".into())
+        .spawn(move || {
+            larp_tracy::thread_name("larp: raw mouse");
+            let class: Vec<u16> = "larp raw mouse\0".encode_utf16().collect();
+            // SAFETY: registers a class and creates a message-only window of it on
+            // this thread, then runs the thread's message loop.
+            unsafe {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+                let instance = GetModuleHandleW(std::ptr::null());
+                let wc = wm::WNDCLASSEXW {
+                    cbSize: size_of::<wm::WNDCLASSEXW>() as u32,
+                    lpfnWndProc: Some(raw_window_proc),
+                    hInstance: instance,
+                    lpszClassName: class.as_ptr(),
+                    ..Default::default()
+                };
+                wm::RegisterClassExW(&wc);
+                let hwnd = wm::CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    wm::HWND_MESSAGE,
+                    std::ptr::null_mut(),
+                    instance,
+                    std::ptr::null(),
+                );
+                if hwnd.is_null() {
+                    let _ = tx.send(Err(format!(
+                        "CreateWindowExW: {}",
+                        std::io::Error::last_os_error()
+                    )));
+                    return;
+                }
+                let rid = RAWINPUTDEVICE {
+                    usUsagePage: 0x01,
+                    usUsage: 0x02,
+                    // Also while another window of the process is in front (the
+                    // title's): the motion counts only while the mouse is captured.
+                    dwFlags: RIDEV_INPUTSINK,
+                    hwndTarget: hwnd,
+                };
+                if RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+                    let _ = tx.send(Err(format!(
+                        "RegisterRawInputDevices: {}",
+                        std::io::Error::last_os_error()
+                    )));
+                    wm::DestroyWindow(hwnd);
+                    return;
+                }
+                RAW_THREAD.store(true, Ordering::Release);
+                let _ = tx.send(Ok(()));
+                let mut msg = wm::MSG::default();
+                while wm::GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    wm::DispatchMessageW(&msg);
+                }
+                RAW_THREAD.store(false, Ordering::Release);
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "mouse and keyboard: no raw mouse thread");
+        return false;
+    }
+    match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            tracing::warn!(error = e, "mouse and keyboard: no raw mouse thread");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("mouse and keyboard: the raw mouse thread did not start in time");
+            false
+        }
+    }
+}
+
+/// Asks for raw mouse input: on a thread of its own (`MouseRawThread`, the
+/// default), else on the title's window (its own thread).
 pub(crate) fn register_raw_mouse(hwnd: HWND) {
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
     if !native_mouse_allowed() || hwnd.is_null() {
@@ -646,6 +1030,10 @@ pub(crate) fn register_raw_mouse(hwnd: HWND) {
         return;
     }
     GAME_HWND.store(hwnd as usize, Ordering::Relaxed);
+    if MOUSE.raw_thread && start_raw_thread() {
+        tracing::info!("mouse and keyboard: raw mouse input on a thread of its own");
+        return;
+    }
     let rid = RAWINPUTDEVICE {
         usUsagePage: 0x01,
         usUsage: 0x02,
@@ -688,10 +1076,59 @@ pub(crate) fn on_raw_input(lparam: isize) {
     }
     // SAFETY: a mouse's data.
     let mouse = unsafe { &raw.data.mouse };
+    // SAFETY: the button flags and data, as the union's two halves.
+    let (flags, data) = unsafe {
+        (
+            u32::from(mouse.Anonymous.Anonymous.usButtonFlags),
+            mouse.Anonymous.Anonymous.usButtonData as i16,
+        )
+    };
     // Absolute pointers (tablets, remote desktop) give positions, not motion: left out.
-    if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 {
-        RAW_DX.fetch_add(mouse.lLastX, Ordering::Relaxed);
-        RAW_DY.fetch_add(mouse.lLastY, Ordering::Relaxed);
+    let relative = (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0;
+    on_raw_mouse(relative, mouse.lLastX, mouse.lLastY, flags, data);
+}
+
+/// One raw mouse report: motion (when `relative`), the side buttons and the wheel.
+/// Counted only while the mouse is captured (raw input also comes while the
+/// title's window is behind another when read on [`start_raw_thread`]'s thread).
+fn on_raw_mouse(relative: bool, dx: i32, dy: i32, flags: u32, wheel: i16) {
+    if !enabled() {
+        // The old mouse (`super::mouse`) while mouse and keyboard is off.
+        if relative && raw_thread_active() {
+            super::mouse::add_raw_motion(dx, dy);
+        }
+        return;
+    }
+    // Let go always, pressed only while captured.
+    for (up, bit) in [
+        (wm::RI_MOUSE_BUTTON_4_UP, 1 << VK_MOUSE4),
+        (wm::RI_MOUSE_BUTTON_5_UP, 1 << VK_MOUSE5),
+    ] {
+        if flags & up != 0 {
+            RAW_XBUTTONS.fetch_and(!bit, Ordering::Relaxed);
+        }
+    }
+    if !mouse_captured() {
+        return;
+    }
+    for (down, bit) in [
+        (wm::RI_MOUSE_BUTTON_4_DOWN, 1 << VK_MOUSE4),
+        (wm::RI_MOUSE_BUTTON_5_DOWN, 1 << VK_MOUSE5),
+    ] {
+        if flags & down != 0 {
+            RAW_XBUTTONS.fetch_or(bit, Ordering::Relaxed);
+        }
+    }
+    if relative {
+        RAW_DX.fetch_add(dx, Ordering::Relaxed);
+        RAW_DY.fetch_add(dy, Ordering::Relaxed);
+    }
+    if flags & wm::RI_MOUSE_WHEEL != 0 {
+        let units = i32::from(wheel);
+        WHEEL_UNITS.fetch_add(
+            if MOUSE.wheel_invert { -units } else { units },
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -756,6 +1193,9 @@ fn apply_capture(capture: bool) {
     }
     RAW_DX.store(0, Ordering::Relaxed);
     RAW_DY.store(0, Ordering::Relaxed);
+    RAW_XBUTTONS.store(0, Ordering::Relaxed);
+    WHEEL_UNITS.store(0, Ordering::Relaxed);
+    *lock(&WHEEL_PULSE) = WheelPulse::new();
     let hwnd = GAME_HWND.load(Ordering::Relaxed) as HWND;
     if capture {
         // Buttons already down (the click that took it) stay the player's own.
@@ -877,10 +1317,31 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
-    let k = stand_in_pad(keys, seat);
+    // The side buttons and the wheel's pulses, as keys for the bindings.
+    let mut keys = keys.to_vec();
+    let wheel = lock(&WHEEL_PULSE).step(
+        WHEEL_UNITS.swap(0, Ordering::AcqRel),
+        now_us(),
+        u64::from(MOUSE.wheel_pulse_ms) * 1_000,
+    );
+    if mouse_captured() {
+        let xb = RAW_XBUTTONS.load(Ordering::Relaxed);
+        let mouse_key = |virtual_key| KeyState {
+            virtual_key,
+            ..Default::default()
+        };
+        keys.extend(
+            [VK_MOUSE4, VK_MOUSE5]
+                .into_iter()
+                .filter(|vk| xb & (1 << vk) != 0)
+                .chain(wheel)
+                .map(mouse_key),
+        );
+    }
+    let k = stand_in_pad(&keys, seat);
     let m = mouse_pad(seat);
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
-    PadState {
+    let pad = PadState {
         buttons: k.buttons | m.buttons,
         left_trigger: further(k.left_trigger, m.left_trigger),
         right_trigger: further(k.right_trigger, m.right_trigger),
@@ -888,7 +1349,10 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         left_y: k.left_y,
         right_x: further(k.right_x, m.right_x),
         right_y: further(k.right_y, m.right_y),
-    }
+    };
+    let scale = MOUSE.look_scale(seat, pad.left_trigger >= 0.5);
+    LOOK_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    pad
 }
 
 #[cfg(test)]
@@ -936,6 +1400,100 @@ mod tests {
         // A letter outside the places goes by what the layout prints; Shift either side.
         assert!(binding_held(b'M', &key(0x27, b'M')));
         assert!(binding_held(0x10, &key(0x2A, 0xA0)));
+    }
+
+    #[test]
+    fn mouse_settings_are_read_from_the_file() {
+        let b = parse(
+            "MouseSensitivity = 0.002\nMouseAimScale = 0.6 ; slower aiming\n\
+             MouseVehicleScale=1.5\nMouseAircraftScale = 2\nMouseInvertX = off\n\
+             mouseinverty = on\nMouseWheelInvert = yes\nMouseWheelPulseMs = 40\n\
+             MouseRawThread = 0\n[Keys]\nX = Space\n",
+        )
+        .unwrap();
+        let m = b.mouse;
+        assert_eq!(m.sensitivity, Some(0.002));
+        assert_eq!(
+            (m.aim_scale, m.vehicle_scale, m.aircraft_scale),
+            (0.6, 1.5, 2.0)
+        );
+        assert!(!m.invert_x && m.invert_y && m.wheel_invert && !m.raw_thread);
+        assert_eq!(m.wheel_pulse_ms, 40);
+        assert!(b.buttons.contains(&(0x20, X)));
+        // The defaults: no file line, no change from before.
+        let defaults = parse(DEFAULT_BINDINGS).unwrap().mouse;
+        assert_eq!(defaults, MouseSettings::default());
+    }
+
+    #[test]
+    fn a_wrong_mouse_setting_is_an_error() {
+        assert!(parse("MouseAimScale = fast\n").is_err());
+        assert!(parse("MouseSensitivity = 5\n").is_err());
+        assert!(parse("MouseInvertY = maybe\n").is_err());
+    }
+
+    #[test]
+    fn look_scale_by_seat_and_aim() {
+        let m = MouseSettings {
+            aim_scale: 0.5,
+            vehicle_scale: 2.0,
+            aircraft_scale: 3.0,
+            ..Default::default()
+        };
+        assert_eq!(m.look_scale(VehicleSeat::None, false), 1.0);
+        assert_eq!(m.look_scale(VehicleSeat::None, true), 0.5);
+        assert_eq!(m.look_scale(VehicleSeat::Passenger, false), 2.0);
+        assert_eq!(m.look_scale(VehicleSeat::Passenger, true), 0.5);
+        // Driving, LT is the brake.
+        assert_eq!(m.look_scale(VehicleSeat::Driver, true), 2.0);
+        assert_eq!(m.look_scale(VehicleSeat::AircraftPilot, false), 3.0);
+    }
+
+    #[test]
+    fn wheel_and_side_buttons_bind_to_buttons() {
+        let file = "DpadLeft = Left, WheelUp\nDpadRight = Right, WheelDown\nLB = Mouse4\n";
+        let b = parse(file).unwrap();
+        let keys = held(&[VK_WHEEL_UP, VK_MOUSE4]);
+        let pad = pad_for(&keys, &b, VehicleSeat::None, false);
+        assert_eq!(pad.buttons, LEFT | LEFT_SHOULDER);
+        let pad = pad_for(&held(&[VK_WHEEL_DOWN]), &b, VehicleSeat::None, true);
+        assert_eq!(pad.buttons, RIGHT);
+    }
+
+    #[test]
+    fn drive_bindings_hold_only_in_the_drivers_seat() {
+        let b = parse(&format!("{DEFAULT_BINDINGS}Drive.RB = Space\n")).unwrap();
+        let space = held(&[0x20]);
+        let buttons = |seat, only| pad_for(&space, &b, seat, only).buttons;
+        assert_eq!(buttons(VehicleSeat::None, false), X);
+        assert_eq!(buttons(VehicleSeat::Passenger, false), X);
+        assert_eq!(buttons(VehicleSeat::Driver, false), RIGHT_SHOULDER);
+        assert_eq!(buttons(VehicleSeat::Driver, true), RIGHT_SHOULDER);
+        // `Drive.` takes buttons only.
+        assert!(parse("Drive.MoveUp = W\n").is_err());
+    }
+
+    #[test]
+    fn wheel_notches_become_separate_presses() {
+        let mut w = WheelPulse::new();
+        let pulse = 50_000;
+        // Two notches up at once: pressed, let go, pressed, let go.
+        assert_eq!(w.step(240, 0, pulse), Some(VK_WHEEL_UP));
+        assert_eq!(w.step(0, 40_000, pulse), Some(VK_WHEEL_UP));
+        assert_eq!(w.step(0, 50_000, pulse), None);
+        assert_eq!(w.step(0, 99_000, pulse), None);
+        assert_eq!(w.step(0, 100_000, pulse), Some(VK_WHEEL_UP));
+        assert_eq!(w.step(0, 150_000, pulse), None);
+        assert_eq!(w.step(0, 300_000, pulse), None);
+        // A smooth-scrolling wheel: a notch's worth in parts.
+        assert_eq!(w.step(-60, 400_000, pulse), None);
+        assert_eq!(w.step(-60, 401_000, pulse), Some(VK_WHEEL_DOWN));
+        // Turning back drops the notches still to press, and at most 3 wait.
+        let mut w = WheelPulse::new();
+        assert_eq!(w.step(120 * 10, 0, pulse), Some(VK_WHEEL_UP));
+        assert_eq!(w.pending, WheelPulse::MAX_PENDING - 1);
+        w.step(-120, 10_000, pulse);
+        assert_eq!(w.pending, -1);
     }
 
     #[test]

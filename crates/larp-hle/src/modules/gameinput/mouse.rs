@@ -329,6 +329,15 @@ pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
 }
 
+/// Raw mouse motion from `super::mnk`'s raw mouse thread, which then has the
+/// process's raw mouse input (the window gets no `WM_INPUT`).
+pub(crate) fn add_raw_motion(dx: i32, dy: i32) {
+    if mnk_enabled() && CAPTURED.load(Ordering::Relaxed) {
+        RAW_DX.fetch_add(dx, Ordering::Relaxed);
+        RAW_DY.fetch_add(dy, Ordering::Relaxed);
+    }
+}
+
 #[cfg(windows)]
 pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
@@ -336,6 +345,12 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
         return;
     }
     let _ = load_config();
+    // Raw input is the process's: registering here would take it from the raw
+    // mouse thread, which hands this module its motion (`add_raw_motion`).
+    if super::mnk::raw_thread_active() {
+        tracing::info!("mouse: Raw Input comes from the raw mouse thread");
+        return;
+    }
     let rid = RAWINPUTDEVICE {
         usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
         usUsage: 0x02,     // HID_USAGE_GENERIC_MOUSE
