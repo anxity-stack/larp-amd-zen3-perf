@@ -243,6 +243,10 @@ pub struct MouseSettings {
     /// roll (the left stick), and the mouse buttons off the triggers. On by
     /// default; off, the pilot's seat is as on foot.
     pub aircraft_keys: bool,
+    /// `MouseDriveRightButton`: driving, the right button presses LB (GTA V's
+    /// drive-by aim). GTA VI opens the weapon wheel while LB is held in a car,
+    /// so it is off by default.
+    pub drive_right_button: bool,
 }
 
 impl Default for MouseSettings {
@@ -262,6 +266,7 @@ impl Default for MouseSettings {
             tap_buttons: 0,
             tap_ms: 100,
             aircraft_keys: true,
+            drive_right_button: false,
         }
     }
 }
@@ -333,6 +338,7 @@ impl MouseSettings {
                 .try_fold(0, |all, bit| bit.map(|b| all | b))
                 .map(|bits| self.tap_buttons = bits)
                 .is_some(),
+            "mousedriverightbutton" => parse_bool(value).map(|v| self.drive_right_button = v).is_some(),
             "aircraftkeys" => parse_bool(value).map(|v| self.aircraft_keys = v).is_some(),
             "tapms" => value
                 .trim()
@@ -1709,7 +1715,7 @@ fn mouse_pad(seat: VehicleSeat, radio: bool) -> PadState {
         pad.left_trigger = if rmb { 1.0 } else { 0.0 };
         pad.right_trigger = if lmb { 1.0 } else { 0.0 };
     } else if seat == VehicleSeat::Driver {
-        if rmb {
+        if rmb && MOUSE.drive_right_button {
             pad.buttons |= LEFT_SHOULDER;
         }
         // Drive-by fire in taps: RB held opens a wheel.
@@ -2114,6 +2120,8 @@ mod tests {
         assert!(drive_fire_down(160_000, tap));
         // 0: held as long as the button.
         assert!(drive_fire_down(5_000_000, 0));
+        assert!(!MouseSettings::default().drive_right_button);
+        assert!(parse("MouseDriveRightButton = on\n").unwrap().mouse.drive_right_button);
         let b = parse("TapButtons = X, lb\nTapMs = 120\n").unwrap();
         assert_eq!(b.mouse.tap_buttons, X | LEFT_SHOULDER);
         assert_eq!(b.mouse.tap_ms, 120);
