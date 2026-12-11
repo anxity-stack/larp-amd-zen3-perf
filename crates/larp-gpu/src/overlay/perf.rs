@@ -1,6 +1,7 @@
 //! The performance panel, in the output's top left corner
 //! ([`super::show_in_corner`]): first the PC and the card (the processor's
-//! name with the process's memory and the frame time, the memory installed
+//! name with the process's memory and the frame time, then the process's
+//! processor load over all cores with its busiest thread's ([`cpu`]), the memory installed
 //! with the share of it in use, the card's name with how busy it is and its
 //! memory in use) and the time since the start; then the title's frame rate and frame time over
 //! the last second (with the rate frame generation presents at, while it
@@ -74,6 +75,134 @@ pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
 }
 
 pub(crate) use sampler::frame;
+
+/// The process's processor load, measured once a second by a thread of its
+/// own while the panel shows (so the present path the panel is made on
+/// takes no system-wide thread walk): its share of all the cores, and the
+/// share of one core its busiest thread used. The layer's frame rate is
+/// often bound by one thread (the title's submissions), which the share of
+/// all the cores hides: 35% of twelve can be one thread at 100%.
+mod cpu {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, GetThreadTimes, OpenThread,
+        THREAD_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// The last second's figures, percent as f32 bits (NaN: none yet).
+    static ALL: AtomicU32 = AtomicU32::new(u32::MAX);
+    static TOP: AtomicU32 = AtomicU32::new(u32::MAX);
+    static SAMPLING: AtomicBool = AtomicBool::new(false);
+    const EVERY: Duration = Duration::from_secs(1);
+
+    /// The process's share of all the cores and its busiest thread's share
+    /// of one core, over the last second, once measured; starts the
+    /// measuring thread if it does not run.
+    pub(super) fn load() -> Option<(f32, f32)> {
+        if !SAMPLING.swap(true, Ordering::AcqRel) {
+            let started = std::thread::Builder::new().name("larp-cpu-meter".into()).spawn(run);
+            if started.is_err() {
+                SAMPLING.store(false, Ordering::Release);
+            }
+        }
+        let [all, top] = [&ALL, &TOP].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
+        (!all.is_nan() && !top.is_nan()).then_some((all, top))
+    }
+
+    /// Measures until the panel is hidden, then forgets the figures.
+    fn run() {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let mut before = (Instant::now(), process_time(), thread_times());
+        while super::toggles() % 2 == 1 {
+            std::thread::sleep(EVERY);
+            let now = (Instant::now(), process_time(), thread_times());
+            let wall = now.0.duration_since(before.0);
+            if let (Some(p0), Some(p1)) = (before.1, now.1) {
+                ALL.store(percent(p1.saturating_sub(p0), wall, cores).to_bits(), Ordering::Relaxed);
+                TOP.store(percent(busiest(&before.2, &now.2), wall, 1).to_bits(), Ordering::Relaxed);
+            }
+            before = now;
+        }
+        for v in [&ALL, &TOP] {
+            v.store(u32::MAX, Ordering::Relaxed);
+        }
+        SAMPLING.store(false, Ordering::Release);
+    }
+
+    /// `used` processor time (100 ns units) as a percent of `wall` on
+    /// `cores` cores.
+    pub(super) fn percent(used: u64, wall: Duration, cores: u32) -> f32 {
+        let room = wall.as_secs_f64() * 1e7 * f64::from(cores.max(1));
+        if room <= 0.0 { 0.0 } else { (used as f64 / room * 100.0) as f32 }
+    }
+
+    /// The most processor time one thread used between two walks (100 ns
+    /// units); a thread in only one of them counts nothing.
+    pub(super) fn busiest(before: &HashMap<u32, u64>, now: &HashMap<u32, u64>) -> u64 {
+        now.iter()
+            .filter_map(|(id, &t)| before.get(id).map(|&b| t.saturating_sub(b)))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn ticks(f: FILETIME) -> u64 {
+        (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)
+    }
+
+    /// The process's kernel and user time so far, 100 ns units.
+    fn process_time() -> Option<u64> {
+        // SAFETY: plain data the call fills in.
+        let [mut c, mut e, mut k, mut u]: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+        // SAFETY: our own process's pseudo handle and four out pointers.
+        let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+        (ok != 0).then(|| ticks(k) + ticks(u))
+    }
+
+    /// Each of the process's threads' kernel and user time so far, by id.
+    fn thread_times() -> HashMap<u32, u64> {
+        let mut out = HashMap::new();
+        // SAFETY: no pointers; the snapshot is closed below.
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return out;
+        }
+        // SAFETY: no pointers.
+        let me = unsafe { GetCurrentProcessId() };
+        // SAFETY: plain data; dwSize set as the call asks.
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        // SAFETY: a live snapshot and a sized entry.
+        let mut more = unsafe { Thread32First(snap, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == me {
+                // SAFETY: no pointers; the handle is closed below.
+                let thread = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    // SAFETY: plain data the call fills in.
+                    let [mut c, mut e, mut k, mut u]: [FILETIME; 4] = unsafe { std::mem::zeroed() };
+                    // SAFETY: an open thread handle and four out pointers.
+                    if unsafe { GetThreadTimes(thread, &mut c, &mut e, &mut k, &mut u) } != 0 {
+                        out.insert(entry.th32ThreadID, ticks(k) + ticks(u));
+                    }
+                    // SAFETY: the handle opened above.
+                    unsafe { CloseHandle(thread) };
+                }
+            }
+            // SAFETY: as for the first entry.
+            more = unsafe { Thread32Next(snap, &mut entry) } != 0;
+        }
+        // SAFETY: the snapshot opened above.
+        unsafe { CloseHandle(snap) };
+        out
+    }
+}
 
 mod sampler {
     use std::collections::VecDeque;
@@ -544,6 +673,9 @@ mod sampler {
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             let frame_time = if n > 0 { format!("{:.1} ms", sum / n as f32) } else { "-".to_owned() };
             rows.push(device(cpu_name(), format!("{:.1} GB  {frame_time}", gb(crate::host::private_resident()))));
+            if let Some((all, top)) = super::cpu::load() {
+                rows.push(line("CPU load", format!("{all:.0}%  top thread {top:.0}%"), Tone::Value));
+            }
             if let Some((load, used, installed)) = ram() {
                 let total = format!("{:.0} GB RAM", gb(installed));
                 rows.push(pair(&total, Tone::Text, format!("{load}%  {:.1} GB", gb(used)), Tone::Value));
@@ -716,6 +848,20 @@ mod sampler {
     #[cfg(test)]
     mod tests {
         use super::{bare, fit, fsr, mode_key};
+
+        #[test]
+        fn cpu_load_is_a_share_of_the_cores_and_the_busiest_thread_of_one() {
+            use std::collections::HashMap;
+            use std::time::Duration;
+            // 12 cores for one second: 6 core-seconds used is half.
+            assert_eq!(super::super::cpu::percent(60_000_000, Duration::from_secs(1), 12), 50.0);
+            assert_eq!(super::super::cpu::percent(5, Duration::ZERO, 12), 0.0);
+            let before = HashMap::from([(1, 100), (2, 100), (3, 0)]);
+            let now = HashMap::from([(1, 150), (2, 9_100), (4, 50_000)]);
+            // Thread 4 is new (no time before): it counts nothing.
+            assert_eq!(super::super::cpu::busiest(&before, &now), 9_000);
+            assert_eq!(super::super::cpu::busiest(&HashMap::new(), &now), 0);
+        }
 
         #[test]
         fn names_lose_marks_clock_cores_and_graphics() {
