@@ -2378,7 +2378,52 @@ const LEASE_BEHIND: usize = 2;
 pub(crate) const STAMPS: u32 = 4096;
 
 /// A marker's text and the host range its command reads.
-type Note = (String, Option<(u64, u64)>);
+type Note = (std::sync::Arc<str>, Option<(u64, u64)>);
+
+/// The kinds of command a marker of a build without diagnostics names
+/// ([`HostList::note_program`]); the index of a pipeline's
+/// `marker_texts`.
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "diagnostics", allow(dead_code))]
+pub(crate) enum MarkerKind {
+    Draw,
+    Indexed,
+    Mesh,
+    Dispatch,
+    Indirect,
+}
+
+/// How many [`MarkerKind`]s there are.
+pub(crate) const MARKER_KINDS: usize = 5;
+
+impl MarkerKind {
+    #[cfg_attr(feature = "diagnostics", allow(dead_code))]
+    fn word(self) -> &'static str {
+        match self {
+            MarkerKind::Draw => "draw",
+            MarkerKind::Indexed => "indexed",
+            MarkerKind::Mesh => "mesh",
+            MarkerKind::Dispatch => "dispatch",
+            MarkerKind::Indirect => "indirect",
+        }
+    }
+}
+
+/// A marker's text, kept with it as the runtime takes it (UTF-16 ending in
+/// a zero), so that a marker made once is recorded again without
+/// formatting, encoding or allocating: some 10,000 a frame with
+/// device-removed data on.
+pub(crate) struct MarkerText {
+    text: std::sync::Arc<str>,
+    wide: Box<[u16]>,
+}
+
+impl MarkerText {
+    pub(crate) fn new(text: String) -> Self {
+        let wide = text.encode_utf16().chain([0]).collect();
+        MarkerText { text: text.into(), wide }
+    }
+}
 
 /// What a title list submitted holds beside its host list
 /// (`crate::list`'s `taking`).
@@ -10993,38 +11038,44 @@ impl HostList {
             }
             let what = what();
             crate::capture::op(std::ptr::from_ref(self) as usize, || what.clone());
-            self.marker(what, range);
+            self.marker(&MarkerText::new(what), range);
             crate::copystat::add(crate::copystat::C::NoteNs, started.elapsed().as_nanos() as u64);
         }
     }
 
     /// In a build without diagnostics, with device-removed data on: notes
     /// the program the title's draw or dispatch about to be recorded runs
-    /// (`what`: its kind and the pipeline's name), as [`HostList::note_op`]
-    /// notes the whole command in a diagnostics build. Called where that
-    /// is, so the report reads the two alike; with nothing else noted, a
-    /// command of the layer's own has no marker before it.
+    /// (its kind and the pipeline's name), as [`HostList::note_op`] notes
+    /// the whole command in a diagnostics build. Called where that is, so
+    /// the report reads the two alike; with nothing else noted, a command
+    /// of the layer's own has no marker before it. The text is made once
+    /// per pipeline and kind and kept with the pipeline.
     #[cfg(not(feature = "diagnostics"))]
-    pub(crate) fn note_program(&self, what: impl FnOnce() -> String) {
-        if dred_on() {
-            self.marker(what(), None);
+    pub(crate) fn note_program(&self, kind: MarkerKind, pipeline: Option<&crate::pipeline::host::HostPipeline>) {
+        if !dred_on() {
+            return;
         }
+        static NO_PIPELINE: [OnceLock<MarkerText>; MARKER_KINDS] = [const { OnceLock::new() }; MARKER_KINDS];
+        let text = match pipeline {
+            Some(p) => p.marker_texts[kind as usize].get_or_init(|| MarkerText::new(format!("{} {}", kind.word(), p.name))),
+            None => NO_PIPELINE[kind as usize].get_or_init(|| MarkerText::new(kind.word().to_owned())),
+        };
+        self.marker(text, None);
     }
 
     /// A marker command with `what` as its text, and the text kept in the
     /// order recorded: the runtime's history of a list has the marker
     /// commands and not their texts, so the k-th marker is the k-th note.
-    fn marker(&self, what: String, range: Option<(u64, u64)>) {
-        let text: Vec<u16> = what.encode_utf16().chain([0]).collect();
+    fn marker(&self, what: &MarkerText, range: Option<(u64, u64)>) {
         const UNICODE: u32 = 0;
         // SAFETY: an open list; the marker is copied when recorded.
         unsafe {
-            self.list.SetMarker(UNICODE, Some(text.as_ptr().cast()), 2 * text.len() as u32)
+            self.list.SetMarker(UNICODE, Some(what.wide.as_ptr().cast()), 2 * what.wide.len() as u32)
         };
         self.notes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push((what, range));
+            .push((what.text.clone(), range));
     }
 
     /// A submission takes this host list for a title list holding `repeat`.

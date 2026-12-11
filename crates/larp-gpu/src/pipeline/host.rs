@@ -544,6 +544,11 @@ pub(crate) struct HostPipeline {
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
+    /// Its device-removed marker text per kind of command
+    /// (`crate::host::MarkerKind`), made at its first marker and kept:
+    /// a draw then notes its program without formatting or allocating.
+    #[cfg_attr(feature = "diagnostics", allow(dead_code))]
+    pub(crate) marker_texts: [std::sync::OnceLock<crate::host::MarkerText>; crate::host::MARKER_KINDS],
 }
 
 /// Logs a pipeline that gets no host pipeline, once per reason.
@@ -809,6 +814,7 @@ impl HostPipeline {
                 sample_mask: u32::MAX,
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
+                marker_texts: Default::default(),
             });
         }
         let Some(g) = g else {
@@ -871,6 +877,7 @@ impl HostPipeline {
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
+                marker_texts: Default::default(),
             });
         }
 
@@ -999,6 +1006,7 @@ impl HostPipeline {
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
+            marker_texts: Default::default(),
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {
