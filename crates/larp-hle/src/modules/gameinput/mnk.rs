@@ -577,6 +577,10 @@ struct Bindings {
     /// `Phone.<button> = keys`: the same while the phone is open (none in the
     /// file: [`DEFAULT_PHONE_BUTTONS`]).
     phone_buttons: Option<Vec<(u8, u32)>>,
+    /// `Pause.<button> = keys`: the same while the title's pause menu (or another
+    /// menu that pauses it) is open: `Pause.LB = Q`, `Pause.RB = E` switch its tabs
+    /// while Q stays cover and E interact in the world. None by default.
+    pause_buttons: Vec<(u8, u32)>,
     /// `Long.<button> = keys`: a press of these keys holds their button for `LongMs`
     /// however briefly the key is pressed: GTA VI changes the camera on View held
     /// (View tapped opens the map), so `Long.View = V` is GTA V PC's camera key.
@@ -652,6 +656,7 @@ fn key(name: &str) -> Option<u8> {
 
 fn parse(file: &str) -> Result<Bindings, String> {
     let mut b = Bindings::default();
+    let mut pause: Option<Vec<(u8, u32)>> = None;
     // A byte-order mark (Notepad, PowerShell 5's `Set-Content -Encoding utf8`) is no binding.
     let file = file.strip_prefix('\u{feff}').unwrap_or(file);
     for (i, line) in file.lines().enumerate() {
@@ -703,6 +708,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
             ("Wheel.", &mut b.wheel_buttons),
             ("Radio.", &mut b.radio_buttons),
             ("Phone.", &mut b.phone_buttons),
+            ("Pause.", &mut pause),
         ]
         .into_iter()
         .find_map(|(prefix, list)| {
@@ -723,6 +729,7 @@ fn parse(file: &str) -> Result<Bindings, String> {
             b.axes[index].extend(keys);
         }
     }
+    b.pause_buttons = pause.unwrap_or_default();
     Ok(b)
 }
 
@@ -819,8 +826,14 @@ fn bound_controls(b: &Bindings) -> Vec<(PadControl, Vec<u8>)> {
         .iter()
         .zip(&b.axes)
         .enumerate()
-        .filter(|(i, (_, keys))| *i < 6 || !keys.is_empty())
-        .map(|(_, (&control, keys))| (control, keys.clone()));
+        .map(|(i, (&control, keys))| {
+            // The right stick with no keys of its own is the mouse; with a
+            // `MouseStick` key, its prompts show that key (held, the mouse
+            // moves the stick: the title's stick minigames).
+            if i >= 6 && keys.is_empty() { (i, control, b.mouse_stick.clone()) } else { (i, control, keys.clone()) }
+        })
+        .filter(|(i, _, keys)| *i < 6 || !keys.is_empty())
+        .map(|(_, control, keys)| (control, keys));
     buttons.chain(axes).collect()
 }
 
@@ -889,6 +902,8 @@ enum Menu {
     Wheel,
     /// The phone.
     Phone,
+    /// The title's pause menu, or another menu that pauses it.
+    Pause,
 }
 
 /// [`pad_in`] with a radial wheel open or nothing.
@@ -924,6 +939,7 @@ fn pad_in(
         }
         Menu::Wheel => b.wheel_buttons.as_deref().unwrap_or(&DEFAULT_WHEEL_BUTTONS),
         Menu::Phone => b.phone_buttons.as_deref().unwrap_or(&DEFAULT_PHONE_BUTTONS),
+        Menu::Pause => &b.pause_buttons,
         Menu::None => &[],
     };
     let drive: &[(u8, u32)] = if driving { &b.drive_buttons } else { &[] };
@@ -1860,6 +1876,8 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         Menu::Wheel
     } else if mouse_captured() && phone_open() {
         Menu::Phone
+    } else if !BINDINGS.pause_buttons.is_empty() && mousehook::is_menu_or_paused() {
+        Menu::Pause
     } else {
         Menu::None
     };
@@ -2261,9 +2279,25 @@ mod tests {
     }
 
     #[test]
+    fn pause_keys_press_their_button_only_in_the_pause_menu() {
+        let b = parse("RB = Q\nY = E\nPause.LB = Q\nPause.RB = E\n").unwrap();
+        assert_eq!(b.pause_buttons, vec![(b'Q', LEFT_SHOULDER), (b'E', RIGHT_SHOULDER)]);
+        let q = [KeyState { virtual_key: b'Q', ..Default::default() }];
+        let e = [KeyState { virtual_key: b'E', ..Default::default() }];
+        assert_eq!(pad_in(&q, &b, VehicleSeat::None, Menu::Pause, true).buttons, LEFT_SHOULDER);
+        assert_eq!(pad_in(&e, &b, VehicleSeat::None, Menu::Pause, true).buttons, RIGHT_SHOULDER);
+        assert_eq!(pad_in(&q, &b, VehicleSeat::None, Menu::None, true).buttons, RIGHT_SHOULDER);
+        assert_eq!(pad_in(&e, &b, VehicleSeat::None, Menu::None, true).buttons, Y);
+    }
+
+    #[test]
     fn mouse_stick_keys_are_read() {
         let b = parse("MouseStick = Mouse4, X\n").unwrap();
         assert_eq!(b.mouse_stick, vec![VK_MOUSE4, b'X']);
+        // The right stick's prompts name the MouseStick key.
+        let bound = bound_controls(&b);
+        assert!(bound.contains(&(PadControl::RightStickDown, vec![VK_MOUSE4, b'X'])));
+        assert!(!bound_controls(&parse("A = Space\n").unwrap()).iter().any(|(c, _)| *c == PadControl::RightStickDown));
         assert!(b.buttons.is_empty());
         assert!(parse("MouseStick = Nothing\n").is_err());
     }

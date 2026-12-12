@@ -239,7 +239,7 @@ fn labels_for(
     bound: Option<&[(PadControl, Vec<u8>)]>,
     controls: &[PadControl],
 ) -> Option<Vec<&'static str>> {
-    controls
+    let mut labels: Vec<&'static str> = controls
         .iter()
         .map(|&control| match bound {
             Some(bound) => bound
@@ -249,7 +249,12 @@ fn labels_for(
                 .find_map(|&key| key_label(key)),
             None => key_label(fallback_key(control)),
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    // One key for several of the icon's controls (the right stick's four
+    // directions on a `MouseStick` key) is one cap.
+    let mut seen = Vec::new();
+    labels.retain(|l| if seen.contains(l) { false } else { seen.push(*l); true });
+    Some(labels)
 }
 
 /// The key cap: a rounded square, clockwise.
@@ -1042,6 +1047,15 @@ mod tests {
         assert_eq!(labels_for(Some(&bound), &[PadControl::A]), Some(vec!["Shift"]));
         assert_eq!(labels_for(Some(&bound), &[PadControl::RightTrigger]), Some(vec!["LMB"]));
         assert_eq!(labels_for(Some(&bound), &[PadControl::X, PadControl::Y]), Some(vec!["Space", "5"]));
+        // One key for all four directions: one cap.
+        let stick = vec![
+            (PadControl::RightStickUp, vec![0x05]),
+            (PadControl::RightStickLeft, vec![0x05]),
+            (PadControl::RightStickDown, vec![0x05]),
+            (PadControl::RightStickRight, vec![0x05]),
+        ];
+        let four = [PadControl::RightStickUp, PadControl::RightStickLeft, PadControl::RightStickDown, PadControl::RightStickRight];
+        assert_eq!(labels_for(Some(&stick), &four), Some(vec!["M4"]));
         // Not bound (the right stick is the mouse): the gamepad picture stays.
         assert_eq!(labels_for(Some(&bound), &[PadControl::RightStickUp]), None);
         // Without bindings, the stand-in pad's keys.
