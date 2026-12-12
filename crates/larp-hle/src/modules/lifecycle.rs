@@ -171,6 +171,37 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
     if !mnk::enabled() {
         return None;
     }
+    // The world map (`crate::mapmouse`): the mouse is let go there, and its cursor, clicks, drag
+    // and wheel move the map's own; the title still sees the messages. One pointer: the map's ring,
+    // not the Windows arrow over it.
+    if mnk::native_mouse_enabled() && !mnk::mouse_captured() && crate::mapmouse::is_map_active() {
+        if message == wm::WM_SETCURSOR
+            && (lparam & 0xffff) == wm::HTCLIENT as isize
+            && !crate::mapmouse::wheel_only()
+            && crate::mapmouse::pointer_on_map(hwnd)
+        {
+            // SAFETY: no cursor, on the window's own thread.
+            unsafe { wm::SetCursor(std::ptr::null_mut()) };
+            return Some(1);
+        }
+        if matches!(
+            message,
+            wm::WM_MOUSEMOVE
+                | wm::WM_LBUTTONDOWN
+                | wm::WM_LBUTTONUP
+                | wm::WM_RBUTTONDOWN
+                | wm::WM_RBUTTONUP
+                | wm::WM_MBUTTONDOWN
+                | wm::WM_MBUTTONUP
+                | wm::WM_XBUTTONDOWN
+                | wm::WM_MOUSEWHEEL
+        ) && (!crate::mapmouse::wheel_only() || message == wm::WM_MOUSEWHEEL)
+        {
+            let _ = crate::mapmouse::on_message(hwnd, message, wparam, lparam);
+            // (A left click here is the map's, not the one that takes the mouse back.)
+            return None;
+        }
+    }
     match message {
         wm::WM_INPUT if mnk::mouse_captured() => {
             mnk::on_raw_input(lparam);
@@ -193,7 +224,10 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
                 return Some(0);
             }
         }
-        wm::WM_KILLFOCUS | wm::WM_NCDESTROY => mnk::on_focus_lost(),
+        wm::WM_KILLFOCUS | wm::WM_NCDESTROY => {
+            crate::mapmouse::on_focus_lost();
+            mnk::on_focus_lost();
+        }
         wm::WM_MOVE | wm::WM_SIZE => mnk::refresh_cursor_clip(hwnd),
         wm::WM_KEYDOWN if (lparam & (1 << 30)) == 0 => match wparam as u32 {
             mnk::VK_TOGGLE => {

@@ -121,6 +121,22 @@ LB = Tab, Mouse4
 Drive.RB = Space              ; Space presses RB (GTA V's pad handbrake) while driving
 ```
 
+### The world map with the mouse (`darner_mouse = on`)
+
+On the map (P, or from the pause menu) the mouse is let go and drives the map as on PC:
+
+| Mouse | On the map |
+|---|---|
+| Move | The map's cursor ring follows the pointer (the Windows arrow hides over the map) |
+| Left click | A waypoint where the cursor is, or the blip under it (A) |
+| Left or middle drag | Pans the map under the cursor |
+| Wheel | Zooms around the cursor; in an interior, wheel down leaves the interior view |
+| Right click | Back (B) |
+| Middle click | X |
+| Mouse4 / Mouse5 | LB / RB |
+
+Switches: `LARP_MAP_MOUSE=0` turns it off; `LARP_MAP_MOUSE=wheel` keeps only the wheel zoom (the mouse stays captured, no cursor); `LARP_MAP_DRAG_SENS` (default 2.5), `LARP_MAP_DRAG_INVERT=1` and `LARP_MAP_WHEEL_INVERT=1`. Game build 1.0.2.1 only. Ported from upstream larp's `mapmouse` (from Darner, TrustNo1).
+
 ### Compared with GTA V and GTA IV on PC (`darner_mouse = on`)
 
 larp's keys press the Xbox pad, so a GTA V PC key can only be copied where the pad

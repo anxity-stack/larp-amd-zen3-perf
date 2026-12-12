@@ -52,7 +52,10 @@
 //! gets to them, once a frame, so the motion of a frame could reach the camera a
 //! frame late, or two frames' motion at once.
 //!
-//! Left out from Darner: the world map's mouse cursor and drag, mouse hover
+//! The world map's cursor, clicks, drag and wheel are `crate::mapmouse`'s (upstream larp's port
+//! of Darner's), routed by `lifecycle`; their pad buttons join here ([`with_map_clicks`]).
+//!
+//! Left out from Darner: mouse hover
 //! and clicks in the title's menus, the vehicle camera auto-center bypass and
 //! the F1 settings rows. The keyboard keeps pressing the pad when a host pad
 //! is in use as well.
@@ -1771,7 +1774,9 @@ fn mouse_pad(seat: VehicleSeat, radio: bool) -> PadState {
 /// One poll's stand-in pad from the keys and the mouse; also takes the mouse
 /// or lets it go for what is on the screen.
 pub(super) fn pad(keys: &[KeyState]) -> PadState {
-    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open();
+    // On the world map the mouse is let go: `crate::mapmouse` moves the map's cursor with it.
+    let on_map = crate::mapmouse::is_map_active();
+    let in_menu = mousehook::is_menu_or_paused() || crate::settings::is_open() || on_map;
     apply_capture(USER_WANTS.load(Ordering::Relaxed) && focused() && !in_menu);
     let seat = mousehook::vehicle_seat();
     // The side buttons and the wheel's pulses, as keys for the bindings.
@@ -1849,6 +1854,29 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     };
     let scale = MOUSE.look_scale(seat, pad.left_trigger >= 0.5);
     LOOK_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    if on_map { with_map_clicks(pad, crate::mapmouse::pad()) } else { pad }
+}
+
+/// The map's clicks (`crate::mapmouse`) as pad buttons: a click A (a waypoint, or the blip under
+/// the cursor), right B (back), middle X, the side buttons LB and RB.
+fn with_map_clicks(mut pad: PadState, map: crate::mapmouse::MapPad) -> PadState {
+    for (on, bit) in [
+        (map.a, A),
+        (map.b, B),
+        (map.x, X),
+        (map.left_shoulder, LEFT_SHOULDER),
+        (map.right_shoulder, RIGHT_SHOULDER),
+    ] {
+        if on {
+            pad.buttons |= bit;
+        }
+    }
+    if map.left_trigger {
+        pad.left_trigger = 1.0;
+    }
+    if map.right_trigger {
+        pad.right_trigger = 1.0;
+    }
     pad
 }
 
