@@ -188,7 +188,11 @@ impl Want {
     pub(crate) fn make(self) -> Option<Made> {
         let host = host()?;
         let bytes = if self.own { self.len } else { ARENA };
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?;
+        let card = if self.own { None } else { card_arena(host, bytes) };
+        let (buffer, data) = match card {
+            Some(made) => made,
+            None => host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?,
+        };
         if !self.own {
             let name = self.name;
             crate::host::name(&buffer, || name.into());
@@ -196,6 +200,34 @@ impl Want {
         (self.made)(!self.own, bytes);
         Some(Made { buffer, data, own: self.own, len: bytes })
     }
+}
+
+/// Arenas made in the card's memory so far ([`card_arena`]).
+static CARD_ARENAS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// An arena of `bytes` in the card's memory that the CPU maps
+/// (`crate::perf_flags::staging_card_arenas`), while fewer than that many were
+/// made and the host has such heaps; else `None` (the PC's upload memory).
+/// The CPU only writes a piece (title bytes into it) and the copies read it,
+/// which is what write-combined memory over the bus is for.
+fn card_arena(host: &crate::host::Host, bytes: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    use std::sync::atomic::Ordering;
+    let most = crate::perf_flags::staging_card_arenas();
+    let taken = CARD_ARENAS.fetch_add(1, Ordering::Relaxed);
+    if taken >= most {
+        CARD_ARENAS.fetch_sub(1, Ordering::Relaxed);
+        return None;
+    }
+    let made = host.card_mapped_buffer(crate::hostmem::Pool::Upload, bytes);
+    match &made {
+        Some(_) => tracing::info!(arena = taken + 1, most, mib = bytes >> 20, "upload memory: an arena in the card's memory (LARP_STAGING_CARD)"),
+        None => {
+            CARD_ARENAS.fetch_sub(1, Ordering::Relaxed);
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| tracing::warn!("upload memory: no arena in the card's memory (no GPU upload heaps: large BAR off?); the PC's as before"));
+        }
+    }
+    made
 }
 
 /// Upload memory made for a [`Want`], for [`Staging::cut_with`].

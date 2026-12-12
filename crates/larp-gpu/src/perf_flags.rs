@@ -33,6 +33,25 @@ pub(crate) fn sendprep() -> bool {
     })
 }
 
+/// `LARP_STAGING_CARD`: arenas of upload memory ([`crate::staging`], 16 MiB
+/// each) made in the card's memory the CPU maps through a large BAR (heap
+/// type GPU_UPLOAD) instead of the PC's, at most this many: the copies out of
+/// them (the fed heap's, about 1,250 a frame, and the buffer objects') then
+/// read the card's memory, not the bus. `1` or `on` is 8; `0` or unset off,
+/// or where the host has no such heaps. Read once.
+pub(crate) fn staging_card_arenas() -> usize {
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| {
+        let n = match std::env::var("LARP_STAGING_CARD") {
+            Ok(v) if v.eq_ignore_ascii_case("on") => 8,
+            Ok(v) => v.trim().parse::<usize>().map(|n| if n == 1 { 8 } else { n.min(64) }).unwrap_or(0),
+            Err(_) => 0,
+        };
+        tracing::info!(arenas = n, "perf: upload arenas in the card's memory through the BAR (LARP_STAGING_CARD)");
+        n
+    })
+}
+
 /// `LARP_COPIES_INLINE=1`: the copies the copy queue takes
 /// (`crate::host::Host::copy_send`) go to the graphics queue instead, ahead
 /// of the submission that needs them, so the graphics queue never waits for
