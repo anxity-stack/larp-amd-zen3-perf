@@ -40,7 +40,7 @@ The first start builds the shaders for your card once (10–30 minutes; the pane
 | **F9 panel** | A CPU load row: the whole process and its busiest thread | Tells you whether the CPU or the GPU is the limit |
 | **Launcher** | Play, Graphics, Controls, Problems, Changelog; updates itself | |
 
-Details, tables and every upstream commit with its author: **[PERF.md](PERF.md)**. Each release's notes: [CHANGELOG.md](CHANGELOG.md) (also the launcher's Changelog page).
+Details, tables and every upstream commit with its author: **[PERF.md](PERF.md)**. Each release's notes: [Releases](https://github.com/anxity-stack/larp-amd-zen3-perf/releases) (also the launcher's Changelog page).
 
 ---
 
