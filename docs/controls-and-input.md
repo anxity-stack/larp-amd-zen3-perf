@@ -189,6 +189,10 @@ nothing on the Xbox pad to press.
 Aircraft could take the GTA V layout once there is a pilot-only binding section like
 `Drive.`; that is not in this change.
 
+### The mouse as the right stick (`MouseStick = keys`)
+
+`MouseStick = Mouse4, X` in `bindings.ini`: while one of these keys is held, the mouse moves the right stick instead of the camera (the point stays where the mouse leaves it; let go and the stick centres). For GTA VI's stick minigames (picking a lock, the arcs drawn around R) where the camera still takes the mouse. The keys press nothing else while held. Without a hold, I / J / K / L push the right stick too.
+
 ### Long presses (`Long.<button> = keys`)
 
 `Long.View = V` in `bindings.ini`: one press of V holds the pad's View for `LongMs` (700 ms; 200 to 2000), so a tap of the key does what GTA VI does on the button held. GTA VI changes the camera on View held and opens the map on View tapped, so `View = M` (map) and `Long.View = V` (camera) live side by side. Any pad button works the same way; the keys are left out of everything else while nothing is open over the world.

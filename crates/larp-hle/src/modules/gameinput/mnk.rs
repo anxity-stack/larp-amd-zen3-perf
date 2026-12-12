@@ -581,6 +581,10 @@ struct Bindings {
     /// however briefly the key is pressed: GTA VI changes the camera on View held
     /// (View tapped opens the map), so `Long.View = V` is GTA V PC's camera key.
     long_buttons: Vec<(u8, u32)>,
+    /// `MouseStick = keys`: while one is held the mouse is the right stick (as when
+    /// the camera holds still), for the title's stick minigames (lock picking, the
+    /// arcs it draws around R) while its camera still takes the mouse.
+    mouse_stick: Vec<u8>,
     mouse: MouseSettings,
 }
 
@@ -671,6 +675,10 @@ fn parse(file: &str) -> Result<Bindings, String> {
             .split(',')
             .map(|k| key(k).ok_or_else(err))
             .collect::<Result<Vec<_>, _>>()?;
+        if out.eq_ignore_ascii_case("MouseStick") {
+            b.mouse_stick.extend(keys);
+            continue;
+        }
         let button = |name: &str| {
             BUTTON_NAMES
                 .iter()
@@ -1874,6 +1882,15 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         }
         long_press(down, &mut lock(&LONG_PRESS), now_us() + 1, u64::from(MOUSE.long_ms) * 1_000)
     };
+    // `MouseStick` keys: taken out of the keys; held, the mouse is the right stick.
+    let mut stick_held = false;
+    if !BINDINGS.mouse_stick.is_empty() && menu == Menu::None {
+        keys.retain(|k| {
+            let bound = BINDINGS.mouse_stick.iter().any(|&vk| binding_held(vk, k));
+            stick_held |= bound;
+            !bound
+        });
+    }
     let mut k = stand_in_pad(&keys, seat, menu);
     let mut m = mouse_pad(seat, radio);
     {
@@ -1881,12 +1898,16 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         let on = menu == Menu::None
             && mouse_captured()
             && native_mouse_enabled()
-            && camera_still(LOOK_SEEN_US.load(Ordering::Relaxed), now_us() + 1);
+            && (stick_held || camera_still(LOOK_SEEN_US.load(Ordering::Relaxed), now_us() + 1));
         if on {
             let (dx, dy) = (RAW_DX.swap(0, Ordering::AcqRel), RAW_DY.swap(0, Ordering::AcqRel));
             if !still.open {
                 *still = WheelStick { open: true, ..WheelStick::new() };
-                tracing::info!("mouse and keyboard: the camera is still; the mouse is the right stick");
+                if stick_held {
+                    tracing::info!("mouse and keyboard: MouseStick held; the mouse is the right stick");
+                } else {
+                    tracing::info!("mouse and keyboard: the camera is still; the mouse is the right stick");
+                }
             }
             (m.right_x, m.right_y) = still.moved(dx, dy, *WHEEL_SENS);
         } else if still.open {
@@ -2237,6 +2258,14 @@ mod tests {
         let mouse4 = held(&[VK_MOUSE4]);
         let pad = pad_in(&mouse4, &own, VehicleSeat::None, Menu::Phone, false);
         assert_eq!(pad.buttons, A);
+    }
+
+    #[test]
+    fn mouse_stick_keys_are_read() {
+        let b = parse("MouseStick = Mouse4, X\n").unwrap();
+        assert_eq!(b.mouse_stick, vec![VK_MOUSE4, b'X']);
+        assert!(b.buttons.is_empty());
+        assert!(parse("MouseStick = Nothing\n").is_err());
     }
 
     #[test]
