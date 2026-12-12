@@ -248,7 +248,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::Reflex | Target::Fov(_) => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // Also the switch's old numbers, which the documented variable
         // takes: 0 off, 1 on.
-        Target::AntiLag2 => match text.trim() {
+        Target::AntiLag2 | Target::RtShadows => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
@@ -330,7 +330,7 @@ fn ours(target: Target, value: Option<f64>) {
             };
             larp_core::i18n::set_language(tag);
         }
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::RtShadows => {}
     }
 }
 
@@ -376,7 +376,7 @@ fn ours_status(target: Target) -> String {
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
-        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Fov(_) | Target::Field { .. } | Target::OutputSize { .. } => {
+        Target::Language | Target::FirstPerson | Target::DarnerMouse | Target::Fov(_) | Target::RtShadows | Target::Field { .. } | Target::OutputSize { .. } => {
             String::new()
         }
     }
@@ -665,6 +665,44 @@ unsafe fn write(block: *mut u8, at: usize, kind: Kind, v: f64) {
     }
 }
 
+/// The title's ray-traced shadow fields: sun, local lights (quality, i32), distant lights and
+/// moving objects (switches); `rt_directional_shadows` and the rest in `larp_game::settings`.
+const RT_SHADOW_FIELDS: [(usize, Kind); 4] = [(0x588, Kind::I32), (0x58c, Kind::I32), (0x590, Kind::Bool), (0x591, Kind::Bool)];
+
+/// The title's own values of [`RT_SHADOW_FIELDS`], last seen with any on, which "on" puts back.
+static RT_SHADOWS_TITLE: Mutex<Option<[f64; 4]>> = Mutex::new(None);
+
+/// 1 while any ray-traced shadow is on in `block`, else 0; the values kept when one is.
+///
+/// # Safety
+/// As [`read`].
+unsafe fn rt_shadows_get(block: *const u8) -> f64 {
+    // SAFETY: the caller's block; the offsets lie inside it.
+    let now = RT_SHADOW_FIELDS.map(|(at, kind)| unsafe { read(block, at, kind) });
+    if now.iter().any(|&v| v != 0.0) {
+        *RT_SHADOWS_TITLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Off: every ray-traced shadow off. On: the title's own values back (high and on, never seen).
+///
+/// # Safety
+/// As [`write`].
+unsafe fn rt_shadows_put(block: *mut u8, v: f64) {
+    let values = if v == 0.0 {
+        [0.0; 4]
+    } else {
+        RT_SHADOWS_TITLE.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or([2.0, 2.0, 1.0, 1.0])
+    };
+    for ((at, kind), value) in RT_SHADOW_FIELDS.into_iter().zip(values) {
+        // SAFETY: the caller's writable block; the offsets lie inside it.
+        unsafe { write(block, at, kind, value) };
+    }
+}
+
 /// The value an option has in a settings block; `None` for one of the
 /// layer's own options.
 ///
@@ -695,6 +733,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TrafficDensity
             | Target::Fov(_)
             | Target::Language => None,
+            Target::RtShadows => Some(rt_shadows_get(block)),
         }
     }
 }
@@ -741,6 +780,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TrafficDensity
             | Target::Fov(_)
             | Target::Language => {}
+            Target::RtShadows => rt_shadows_put(block, v),
         }
     }
 }

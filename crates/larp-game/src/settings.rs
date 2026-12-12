@@ -68,6 +68,9 @@ pub enum Target {
     /// The gameplay camera's horizontal field of view at 16:9 in one view,
     /// degrees (`larp_hle::fov`).
     Fov(FovView),
+    /// The title's four ray-traced shadow fields together (sun, local lights, distant lights,
+    /// moving objects): 0 all off, 1 the values the title had (`larp_hle::settings`).
+    RtShadows,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -99,6 +102,7 @@ impl Target {
             Target::DarnerMouse => Some("off"),
             Target::CrowdDensity | Target::TrafficDensity => Some("1 (the game's own)"),
             Target::Fov(_) => Some("the title's own"),
+            Target::RtShadows => Some("on (the title's own)"),
         }
     }
 
@@ -106,7 +110,7 @@ impl Target {
     /// of the layer's own options).
     pub const fn in_block(self) -> bool {
         match self {
-            Target::Field { .. } | Target::OutputSize { .. } => true,
+            Target::Field { .. } | Target::OutputSize { .. } | Target::RtShadows => true,
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag2
@@ -495,6 +499,16 @@ pub const SETTINGS: &[Setting] = &[
     fov("fov_third_on_foot", "FOV: third person, on foot", "Width of the view behind the character on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdOnFoot),
     fov("fov_third_vehicle", "FOV: third person, vehicle", "Width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdVehicle),
     fov("fov_first_on_foot", "FOV: first person, on foot", "Width of the first-person view on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstOnFoot),
+    Setting {
+        key: "rt_shadows",
+        page: Page::Picture,
+        label: "Ray-traced shadows",
+        about: "The title's ray-traced shadows: of the sun, local lights, distant lights and moving objects, the only things it traces rays for. Off saves the card a lot in sunlit rooms and busy streets (and some memory); shadows fall back to the title's shadow maps. Applies at once.",
+        target: Target::RtShadows,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_RT_SHADOWS"),
+    },
     fov("fov_first_vehicle", "FOV: first person, vehicle", "Width of the first-person view in a vehicle, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstVehicle),
     Setting {
         key: "darner_mouse",
