@@ -30,7 +30,7 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Crouch / Stealth** | `Left Ctrl` | Left Stick Click (`L3`) |
 | **Look Behind** | `C` / **Middle Mouse Click** | Right Stick Click (`R3`) |
 | **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
-| **Camera Mode / View** | `V` | View / Select |
+| **Camera Mode / View** | `V` (`Long.View = V`: a press holds View, which GTA VI's camera change needs; a tap of View opens its map) | View held |
 | **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
 | **Larp Settings Menu** | **`F10`** | — |
 | **Larp Performance Overlay** | **`F9`** | — |
@@ -188,6 +188,10 @@ nothing on the Xbox pad to press.
 
 Aircraft could take the GTA V layout once there is a pilot-only binding section like
 `Drive.`; that is not in this change.
+
+### Long presses (`Long.<button> = keys`)
+
+`Long.View = V` in `bindings.ini`: one press of V holds the pad's View for `LongMs` (700 ms; 200 to 2000), so a tap of the key does what GTA VI does on the button held. GTA VI changes the camera on View held and opens the map on View tapped, so `View = M` (map) and `Long.View = V` (camera) live side by side. Any pad button works the same way; the keys are left out of everything else while nothing is open over the world.
 
 ### Showing PC Key-Cap Button Prompts In-Game
 To replace in-game Xbox controller icons with PC Keyboard key caps, set in `Larp\bin\launch.ps1`:

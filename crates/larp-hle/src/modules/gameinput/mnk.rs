@@ -241,6 +241,9 @@ pub struct MouseSettings {
     /// `TapMs`: how long a `TapButtons` press lasts (30 to 500; 100, three
     /// frames at 30 fps).
     pub tap_ms: u32,
+    /// `LongMs`: how long a `Long.` key holds its button (200 to 2000; 700, past
+    /// the title's hold on View).
+    pub long_ms: u32,
     /// `AircraftKeys`: piloting, GTA V PC's keys ([`aircraft_pad`]): W and S
     /// throttle (RT, LT), A and D yaw (LB, RB), numpad 8 / 5 pitch and 4 / 6
     /// roll (the left stick), and the mouse buttons off the triggers. On by
@@ -268,6 +271,7 @@ impl Default for MouseSettings {
             radial_sensitivity: None,
             tap_buttons: 0,
             tap_ms: 100,
+            long_ms: 700,
             aircraft_keys: true,
             drive_right_button: false,
         }
@@ -343,6 +347,13 @@ impl MouseSettings {
                 .is_some(),
             "mousedriverightbutton" => parse_bool(value).map(|v| self.drive_right_button = v).is_some(),
             "aircraftkeys" => parse_bool(value).map(|v| self.aircraft_keys = v).is_some(),
+            "longms" => value
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|v| (200..=2000).contains(v))
+                .map(|v| self.long_ms = v)
+                .is_some(),
             "tapms" => value
                 .trim()
                 .parse::<u32>()
@@ -566,6 +577,10 @@ struct Bindings {
     /// `Phone.<button> = keys`: the same while the phone is open (none in the
     /// file: [`DEFAULT_PHONE_BUTTONS`]).
     phone_buttons: Option<Vec<(u8, u32)>>,
+    /// `Long.<button> = keys`: a press of these keys holds their button for `LongMs`
+    /// however briefly the key is pressed: GTA VI changes the camera on View held
+    /// (View tapped opens the map), so `Long.View = V` is GTA V PC's camera key.
+    long_buttons: Vec<(u8, u32)>,
     mouse: MouseSettings,
 }
 
@@ -669,6 +684,13 @@ fn parse(file: &str) -> Result<Bindings, String> {
         {
             let bit = button(drive.trim()).ok_or_else(err)?;
             b.drive_buttons.extend(keys.into_iter().map(|k| (k, bit)));
+        } else if let Some(long) = out
+            .get(..5)
+            .filter(|p| p.eq_ignore_ascii_case("Long."))
+            .map(|_| &out[5..])
+        {
+            let bit = button(long.trim()).ok_or_else(err)?;
+            b.long_buttons.extend(keys.into_iter().map(|k| (k, bit)));
         } else if let Some((list, name)) = [
             ("Wheel.", &mut b.wheel_buttons),
             ("Radio.", &mut b.radio_buttons),
@@ -1053,6 +1075,29 @@ fn aircraft_pad(k: PadState, keys: &[KeyState]) -> PadState {
         left_y: held(VK_NUMPAD8) - held(VK_NUMPAD5),
         ..k
     }
+}
+
+/// `Long.` presses: the bits whose keys were down last time, and until when (µs)
+/// each bit is held.
+static LONG_PRESS: Mutex<(u32, [u64; 32])> = Mutex::new((0, [0; 32]));
+
+/// The bits of `long` presses held now: a key's press (its bits down now, up last
+/// time) holds its bit until `hold_us` later, however soon the key comes up.
+fn long_press(down: u32, state: &mut (u32, [u64; 32]), now: u64, hold_us: u64) -> u32 {
+    let (last, until) = state;
+    let pressed = down & !*last;
+    *last = down;
+    let mut out = 0;
+    for (i, until) in until.iter_mut().enumerate() {
+        let bit = 1u32 << i;
+        if pressed & bit != 0 {
+            *until = now + hold_us;
+        }
+        if now < *until {
+            out |= bit;
+        }
+    }
+    out
 }
 
 /// When each `TapButtons` button went down (µs, +1 so 0 is "up"), by bit.
@@ -1810,6 +1855,25 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
     } else {
         Menu::None
     };
+    // `Long.` keys: taken out of the keys (no stand-in table press of theirs) and
+    // pressed as a long hold of their button, with nothing open over the world.
+    let long_down = if BINDINGS.long_buttons.is_empty() {
+        0
+    } else {
+        let mut down = 0;
+        if menu == Menu::None {
+            keys.retain(|k| {
+                let bits = BINDINGS
+                    .long_buttons
+                    .iter()
+                    .filter(|&&(vk, _)| binding_held(vk, k))
+                    .fold(0, |all, &(_, bit)| all | bit);
+                down |= bits;
+                bits == 0
+            });
+        }
+        long_press(down, &mut lock(&LONG_PRESS), now_us() + 1, u64::from(MOUSE.long_ms) * 1_000)
+    };
     let mut k = stand_in_pad(&keys, seat, menu);
     let mut m = mouse_pad(seat, radio);
     {
@@ -1837,7 +1901,7 @@ pub(super) fn pad(keys: &[KeyState]) -> PadState {
         m.right_trigger = 0.0;
     }
     let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
-    let mut buttons = k.buttons | m.buttons;
+    let mut buttons = k.buttons | m.buttons | long_down;
     if MOUSE.tap_buttons != 0 {
         let taps = if menu == Menu::None && seat == VehicleSeat::None { MOUSE.tap_buttons } else { 0 };
         let tap_us = u64::from(MOUSE.tap_ms) * 1_000;
@@ -2173,6 +2237,25 @@ mod tests {
         let mouse4 = held(&[VK_MOUSE4]);
         let pad = pad_in(&mouse4, &own, VehicleSeat::None, Menu::Phone, false);
         assert_eq!(pad.buttons, A);
+    }
+
+    #[test]
+    fn a_long_key_holds_its_button_past_a_short_press() {
+        let b = parse("Long.View = V\nLongMs = 700\n").unwrap();
+        assert_eq!(b.long_buttons, vec![(b'V', VIEW)]);
+        assert_eq!(b.mouse.long_ms, 700);
+        assert!(parse("LongMs = 50\n").is_err());
+        assert!(parse("Long.Nothing = V\n").is_err());
+        let mut st = (0, [0; 32]);
+        let hold = 700_000;
+        // Pressed at 1 ms and let go at 50 ms: View stays down until 701 ms.
+        assert_eq!(long_press(VIEW, &mut st, 1_000, hold), VIEW);
+        assert_eq!(long_press(0, &mut st, 50_000, hold), VIEW);
+        assert_eq!(long_press(0, &mut st, 700_000, hold), VIEW);
+        assert_eq!(long_press(0, &mut st, 701_000, hold), 0);
+        // Held down throughout: one press, not a new one each frame.
+        assert_eq!(long_press(VIEW, &mut st, 800_000, hold), VIEW);
+        assert_eq!(long_press(VIEW, &mut st, 2_000_000, hold), 0);
     }
 
     #[test]
