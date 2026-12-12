@@ -20,6 +20,19 @@ pub(crate) fn fast_heap_tables() -> bool {
     env_bool(&ON, "LARP_FAST_HEAP_TABLES", "fast heap table cache")
 }
 
+/// Upstream's sendprep (larp #3326): a large submission sent ahead goes as
+/// closed groups, so the card starts on the first while the next is
+/// prepared. On unless `LARP_SENDPREP=0`; read once.
+#[inline]
+pub(crate) fn sendprep() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("LARP_SENDPREP").is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"));
+        tracing::info!(on, "perf: large submissions sent as closed groups (LARP_SENDPREP)");
+        on
+    })
+}
+
 /// `LARP_COPIES_INLINE=1`: the copies the copy queue takes
 /// (`crate::host::Host::copy_send`) go to the graphics queue instead, ahead
 /// of the submission that needs them, so the graphics queue never waits for
